@@ -151,7 +151,7 @@ It supports expressions such as `a?`. The resulting term or proposition must sti
 Give an existing operation local infix notation:
 
 ```brk
-let infix (*) = G.(*);
+let infix * = G.(*);
 ```
 
 The alias belongs to the current scope. It does not define a new operation or add a proof fact.

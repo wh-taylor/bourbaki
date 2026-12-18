@@ -4,7 +4,7 @@ This chapter defines the normative surface syntax, elaboration rules, proof obje
 
 ## 1. Lexical Syntax
 
-Identifiers are Unicode alphabetic or underscore-prefixed sequences followed by Unicode alphanumeric characters, `_`, or `'`. Operators are sequences of ASCII symbols declared with `infix`, `prefix`, or `postfix`.
+Identifiers start with a Unicode alphabetic character or `_`, then continue with Unicode alphanumeric characters, `_`, or `'`. Operators are maximal runs of `operator_char` characters declared with `infix`, `prefix`, or `postfix`. Delimiters are not operator characters. The lexer scans each run as a whole, then maps exact built-in spellings (`:`, `!:`, `:=`, `=`, `!=`, `->`, `=>`, `::`, and `<=>`) to their dedicated token kinds; every other run becomes `Operator(spelling)`. A comment opener `//` terminates an operator run and begins a comment. Within an identifier, `'` is an identifier continuation character.
 
 Whitespace is insignificant except inside strings and comments. Comments begin with `//` and continue to the end of the line.
 
@@ -16,10 +16,10 @@ define, axiom, theorem, lemma, corollary, proof,
 suppose, let, then, with, by,
 forall, exists, exists!, and, or, not,
 Prop, Set, true, false,
-enum, struct, if, else, while, for, return, break, continue
+enum, struct, lambda, if, else, while, for, return, break, continue
 ```
 
-Numeric literals are decimal integers. Other constants must be declared or defined.
+Numeric literals are base-10 numerals with an optional fractional part. If the decimal point is present, it must have at least one digit on each side; exponent notation is not supported. A trailing or leading decimal point is a separate `Dot` token; for example, `7.` is `Number("7")` followed by `Dot`, and `.5` is `Dot` followed by `Number("5")`. Other constants must be declared or defined.
 
 ## 2. Concrete Grammar
 
@@ -30,15 +30,20 @@ file       ::= declaration*
 declaration ::= use_decl | define_decl | axiom_define | theorem_decl
               | axiom_theorem | lemma_decl | corollary_decl
 
-identifier ::= UnicodeAlphabetic UnicodeIdentifierContinue*
+identifier ::= (UnicodeAlphabetic | "_") (UnicodeAlphanumeric | "_" | "'")*
 name       ::= identifier
 symbol     ::= identifier
 label      ::= identifier
 source     ::= identifier | dotted_name
 dotted_name ::= identifier ("." identifier)*
-string     ::= '"' UnicodeExceptQuoteAndBackslash* '"'
-number     ::= ASCII_DIGIT+
-operator   ::= ASCII_SYMBOL+
+string     ::= '"' string_char* '"'
+string_char ::= UnicodeExceptQuoteAndBackslash | "\\" escape
+escape     ::= '"' | "\\" | "n" | "r" | "t"
+number     ::= ASCII_DIGIT+ ["." ASCII_DIGIT+]
+operator   ::= operator_char+
+operator_char ::= "+" | "-" | "*" | "/" | "%" | "^" | "&" | "|" | "~"
+                | "@" | "$" | "?" | "<" | ">" | "!" | "=" | ":" | "#"
+                | "\\"
 expression ::= proposition | term
 type       ::= term
 integer    ::= ASCII_DIGIT+
@@ -63,7 +68,7 @@ grouped_binding ::= identifier ("," identifier)* ":" term ["with" proposition]
 let_binding  ::= identifier [":" term] ["=" term] ["with" proposition]
                | identifier ("," identifier)* ":" term
                | identifier "=" "the" binding ("{" proposition "}" | ", " proposition) "by" source
-               | fixity_declaration identifier ["=" term]
+               | fixity_declaration ["=" term]
 signature    ::= [ "[" parameters "]" ] [ ":" type ]
 parameters   ::= parameter ("," parameter)*
 parameter    ::= identifier [":" term]
@@ -84,8 +89,8 @@ biconditional ::= disjunction ["<=>" biconditional]
 disjunction ::= conjunction ("or" conjunction)*
 conjunction ::= unary ("and" unary)*
 unary      ::= "not" unary | quantified | atom
-quantified ::= ("forall" | "exists") (binding_list | grouped_binding) ("{" proposition "}" | ", " proposition)
-             | "exists" "!" (binding_list | grouped_binding) ("{" proposition "}" | ", " proposition)
+quantified ::= ("forall" | "exists" | "exists!") (binding_list | grouped_binding)
+               ("{" proposition "}" | ", " proposition)
 atom       ::= membership | equality | function_type | "(" proposition ")"
              | identifier | literal | true | false
              | "lambda" identifier [":" term] "{" expression "}"
@@ -100,11 +105,8 @@ atom_term  ::= identifier | literal | "{" expression_list "}" | "(" expression "
              | atom_term "[" expression_list "]" | atom_term "." identifier
 expression ::= proposition | term
 expression_list ::= expression ("," expression)*
-fixity_declaration ::= "infix" [precedence]
-                     | "infixl" [precedence]
-                     | "infixr" [precedence]
-                     | "prefix" [precedence]
-                     | "postfix" [precedence]
+fixity_declaration ::= ("infix" | "infixl" | "infixr") [precedence] operator
+                     | ("prefix" | "postfix") [precedence] operator
 precedence ::= integer
 ```
 
@@ -115,13 +117,17 @@ Whitespace never creates a binding. Operator declarations define infix precedenc
 The lexer emits these token kinds:
 
 ```text
-Identifier, Number, Operator, String,
-LParen, RParen, LBracket, RBracket, LBrace, RBrace,
-Colon, ColonEq, Eq, NotEq, Arrow, FatArrow, DoubleArrow,
-Comma, Semicolon, Dot, ReservedWord, Comment, Eof
+Identifier, Number, String,
+Use, Infix, Infixl, Infixr, Prefix, Postfix, Axiom, Define, Theorem, Lemma,
+Corollary, Proof, Suppose, Let, Then, The, As, By, With, Forall, Exists,
+ExistsBang, And, Or, Not, Prop, Set, True, False, Sorry, Enum, Struct, Lambda,
+If, Else, While, For, Return, Break, Continue,
+LParen, RParen, LBracket, RBracket, LBrace, RBrace, Comma, Semi, Dot,
+Colon, NotColon, ColonEq, Eq, NotEq, Arrow, FatArrow, DoubleColon, DoubleArrow,
+Operator, Eof
 ```
 
-Comments are not AST nodes. Whitespace and comments are excluded from canonical AST serialization.
+Comments are skipped by the lexer and are not tokens or AST nodes. Whitespace and comments are excluded from canonical AST serialization. String escapes are limited to `\"`, `\\`, `\n`, `\r`, and `\t`; any other escape is a lexical error.
 
 The canonical AST is a sum type with these required variants:
 
@@ -245,7 +251,7 @@ Operators are identifiers or symbolic names introduced in scope with an optional
 * `infix 50 *;` declares non-associative infix use at precedence 50.
 * `infixl 50 *;` declares left-associative infix use at precedence 50.
 * `infixr 50 *;` declares right-associative infix use at precedence 50.
-* `infix (*) = G.(*);` declares a local infix alias with the default precedence.
+* `let infix * = G.(*);` declares a local infix alias with the default precedence.
 * `prefix 70 !;` declares prefix use.
 * `postfix 80 ?;` declares postfix use.
 * Introducing an operator in `let` or `define` without a fixity declaration defaults to `infixl 50`.
@@ -697,7 +703,7 @@ A named structure is not a proposition by itself. `S : Group[*]` means `S` satis
 
 * `suppose G : Group[+]` binds `+` in the local operator namespace and unfolds its requirements.
 * `suppose G : Group` bundles the operation and fields in `G`; its operation is referenced as `G.(*)`.
-* `let infix (*) = G.(*);` is a checked local alias for a bundled operation.
+* `let infix * = G.(*);` is a checked local alias for a bundled operation.
 
 ### Named axioms
 
