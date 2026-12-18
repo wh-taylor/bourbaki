@@ -10,8 +10,11 @@ pub struct LexError {
 pub enum LexErrorKind {
     UnexpectedCharacter(char),
     InvalidEscape(char),
+    SourceTooLarge,
     UnterminatedString,
 }
+
+const MAX_SOURCE_CHARS: usize = (u32::MAX - 1) as usize;
 
 pub struct Lexer {
     chars: Vec<char>,
@@ -22,18 +25,31 @@ pub struct Lexer {
 }
 
 impl Lexer {
-    pub fn new(source: &str, file_id: FileID) -> Self {
-        Self {
+    pub fn new(source: &str, file_id: FileID) -> Result<Self, LexError> {
+        if source.chars().count() > MAX_SOURCE_CHARS {
+            return Err(LexError {
+                position: TokenPosition {
+                    file_id,
+                    index: 0,
+                    column: 1,
+                    line: 1,
+                    length: 0,
+                },
+                kind: LexErrorKind::SourceTooLarge,
+            });
+        }
+
+        Ok(Self {
             chars: source.chars().collect(),
             index: 0,
             line: 1,
             column: 1,
             file_id,
-        }
+        })
     }
 
     pub fn lex(source: &str, file_id: FileID) -> Result<Vec<Token>, LexError> {
-        let mut lexer = Self::new(source, file_id);
+        let mut lexer = Self::new(source, file_id)?;
         let mut tokens = Vec::new();
 
         loop {
@@ -115,10 +131,12 @@ impl Lexer {
             return self.lex_operator();
         }
 
-        Err(LexError {
+        let error = LexError {
             position: self.make_position(start_index, start_column, start_line, 1),
             kind: LexErrorKind::UnexpectedCharacter(ch),
-        })
+        };
+        self.advance();
+        Err(error)
     }
 
     fn lex_identifier(&mut self) -> Result<Token, LexError> {
@@ -244,6 +262,9 @@ impl Lexer {
             }
 
             if ch == '\\' {
+                let escape_start_index = self.index;
+                let escape_start_column = self.column;
+                let escape_start_line = self.line;
                 self.advance();
                 match self.peek(0) {
                     Some('"') => {
@@ -267,15 +288,22 @@ impl Lexer {
                         self.advance();
                     }
                     Some(other) => {
-                        return Err(LexError {
+                        let escape_length = if other == '\r' && self.peek(1) == Some('\n') {
+                            3
+                        } else {
+                            2
+                        };
+                        let error = LexError {
                             position: self.make_position(
-                                self.index - 1,
-                                self.column - 1,
-                                self.line,
-                                2,
+                                escape_start_index,
+                                escape_start_column,
+                                escape_start_line,
+                                escape_length,
                             ),
                             kind: LexErrorKind::InvalidEscape(other),
-                        });
+                        };
+                        self.advance();
+                        return Err(error);
                     }
                     None => {
                         return Err(LexError {
@@ -290,7 +318,12 @@ impl Lexer {
                     }
                 }
             } else {
-                value.push(ch);
+                if ch == '\r' && self.peek(1) == Some('\n') {
+                    value.push('\r');
+                    value.push('\n');
+                } else {
+                    value.push(ch);
+                }
                 self.advance();
             }
         }
@@ -392,7 +425,8 @@ impl Lexer {
     }
 
     fn peek(&self, offset: u32) -> Option<char> {
-        self.chars.get((self.index + offset) as usize).copied()
+        let index = self.index.checked_add(offset)? as usize;
+        self.chars.get(index).copied()
     }
 
     fn starts_with(&self, text: &str) -> bool {
@@ -579,6 +613,34 @@ mod tests {
                 TokenKind::Eof,
             ]
         );
+    }
+
+    #[test]
+    fn string_values_preserve_crlf() {
+        let tokens = Lexer::lex("\"a\r\nb\"\r\nnext", FileID(3)).unwrap();
+
+        assert_eq!(tokens[0].content, TokenKind::String("a\r\nb".to_string()));
+        assert_eq!(tokens[1].content, TokenKind::Identifier("next".to_string()));
+        assert_eq!(tokens[1].position.line, 3);
+    }
+
+    #[test]
+    fn iterator_advances_after_unexpected_characters() {
+        let mut lexer = Lexer::new("a\u{0}b", FileID(3)).unwrap();
+
+        assert_eq!(
+            lexer.next().unwrap().unwrap().content,
+            TokenKind::Identifier("a".to_string())
+        );
+        assert_eq!(
+            lexer.next().unwrap().unwrap_err().kind,
+            LexErrorKind::UnexpectedCharacter('\0')
+        );
+        assert_eq!(
+            lexer.next().unwrap().unwrap().content,
+            TokenKind::Identifier("b".to_string())
+        );
+        assert!(lexer.next().is_none());
     }
 
     #[test]

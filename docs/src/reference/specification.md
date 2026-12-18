@@ -7,6 +7,7 @@ This chapter defines the normative surface syntax, elaboration rules, proof obje
 Identifiers start with a Unicode alphabetic character or `_`, then continue with Unicode alphanumeric characters, `_`, or `'`. Operators are maximal runs of `operator_char` characters declared with `infix`, `prefix`, or `postfix`. Delimiters are not operator characters. The lexer scans each run as a whole, then maps exact built-in spellings (`:`, `!:`, `:=`, `=`, `!=`, `->`, `=>`, `::`, and `<=>`) to their dedicated token kinds; every other run becomes `Operator(spelling)`. A comment opener `//` terminates an operator run and begins a comment. Within an identifier, `'` is an identifier continuation character.
 
 Whitespace is insignificant except inside strings and comments. Comments begin with `//` and continue to the end of the line.
+Source files are limited to `u32::MAX - 1` Unicode scalar values so zero-based offsets and one-based line and column positions fit in `u32`; exceeding this limit is a lexical error.
 
 Reserved words cannot be identifiers:
 
@@ -127,7 +128,7 @@ Colon, NotColon, ColonEq, Eq, NotEq, Arrow, FatArrow, DoubleColon, DoubleArrow,
 Operator, Eof
 ```
 
-Comments are skipped by the lexer and are not tokens or AST nodes. Whitespace and comments are excluded from canonical AST serialization. String escapes are limited to `\"`, `\\`, `\n`, `\r`, and `\t`; any other escape is a lexical error.
+Comments are skipped by the lexer and are not tokens or AST nodes. Whitespace and comments are excluded from canonical AST serialization. String escapes are limited to `\"`, `\\`, `\n`, `\r`, and `\t`; any other escape is a lexical error. Raw CRLF inside a string is preserved as the two characters `\r\n`, while counting as one line break for source positions.
 
 The canonical AST is a sum type with these required variants:
 
