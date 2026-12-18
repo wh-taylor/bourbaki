@@ -41,7 +41,7 @@ string     ::= '"' string_char* '"'
 string_char ::= UnicodeExceptQuoteAndBackslash | "\\" escape
 escape     ::= '"' | "\\" | "n" | "r" | "t"
 number     ::= ASCII_DIGIT+ ["." ASCII_DIGIT+]
-operator   ::= operator_char+
+operator   ::= Operator(spelling)
 operator_char ::= "+" | "-" | "*" | "/" | "%" | "^" | "&" | "|" | "~"
                 | "@" | "$" | "?" | "<" | ">" | "!" | "=" | ":" | "#"
                 | "\\"
@@ -116,6 +116,8 @@ fixity_declaration ::= fixity_annotation operator
 precedence ::= integer
 ```
 
+The `operator` production accepts only an `Operator(spelling)` token. Exact reserved spellings `:`, `!:`, `:=`, `=`, `!=`, `->`, `=>`, `::`, and `<=>` are emitted as dedicated tokens and cannot be declared with a fixity. Other maximal runs, including `==`, are custom operator tokens.
+
 Whitespace never creates a binding. Fixities are local: they may be declared by a `let` statement or attached to an operator argument in a type application. There are no module-global operator fixities.
 
 ## 2A. Lexical and AST Contract
@@ -160,7 +162,7 @@ PropositionMembership { term: Term, set: Term }
 TermVariable { name: Identifier }
 TermConstant { name: DottedName }
 TermNumber { digits: String }
-TermFunction { name: DottedName, arguments: Term[] }
+TermApplication { function: Term, arguments: Term[] }
 TermOperator { operator: Operator, fixity: Fixity? }
 TermTuple { elements: Term[] }
 TermSet { elements: Term[] }
@@ -253,7 +255,7 @@ Infix, prefix, and postfix AST construction is deterministic:
 
 Using a custom operator without an active local fixity rejects with `B0018`. A fixity declared later in the block does not apply retroactively. Redeclaring the same operator in one scope rejects with `B0019`; a nested scope may shadow an outer fixity.
 
-Bracket syntax always denotes function application. `f x` is never function application; it means multiplication. An unparenthesized ambiguity is rejected rather than guessed.
+Bracket syntax always denotes function application, and its function may be any `atom_term`, including a parenthesized expression, dotted selection, or prior application. `f x` is never function application; it means multiplication. An unparenthesized ambiguity is rejected rather than guessed.
 
 Custom symbolic operators are available only after a local fixity declaration. Fixity can be introduced either by a `let` statement or by annotating an operator argument in a type application:
 

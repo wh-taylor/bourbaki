@@ -115,9 +115,10 @@ Fixities are local to statement blocks. They may be introduced by a `let` statem
 * malformed Unicode and unterminated comments produce diagnostics;
 * precedence trees match the fixed and declared precedence rules;
 * using a custom operator before its fixity declaration is rejected;
+* exact reserved operator spellings cannot receive fixity declarations, while other runs such as `==` can;
 * operator-argument fixities are active in the associated declaration body;
 * nested blocks inherit fixities, support local shadowing, and do not leak shadowed fixities;
-* bracket application cannot be parsed as multiplication;
+* bracket application accepts any `atom_term` as its function and cannot be parsed as multiplication;
 * the parser preserves source spans.
 
 ## 5. Phase B: Names and Modules
