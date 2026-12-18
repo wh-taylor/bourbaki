@@ -91,13 +91,16 @@ then P <=> Q;
 
 ## Custom Infix Operators
 
-An operator is introduced with a fixity and precedence:
+Custom fixities are local to a declaration or proof block. Declare them with `let`, or attach them to an operator argument in a type such as `Group[infixl 50 *]`. They never change notation globally:
 
 ```brk
-infixl 50 +;
-infixr 40 ^;
-infix 60 ~~;
+let infixl 50 +;
+let infixl 50 -;
+let infixr 40 ^;
+let infix 60 ~~;
 ```
+
+The fixity in `Group[infixl 50 *]` is available in the declaration body; the fixity in a `suppose G : Group[infixl 50 +];` binding is available after that statement. An unannotated argument such as `Group[*]` supplies the operation without introducing notation.
 
 * `infixl` parses repeated uses from the left.
 * `infixr` parses repeated uses from the right.
@@ -118,20 +121,20 @@ a ^ b ^ c -> a ^ (b ^ c)
 Precedence ranges from `1` through `199`. Larger numbers bind more tightly. Levels 200 and above belong to fixed Bourbaki syntax:
 
 ```brk
-infixl 50 +;
-infixl 60 *;
+let infixl 50 +;
+let infixl 60 *;
 ```
 
 Then `a + b * c` parses with `*` before `+`.
 
-An operator introduced without a fixity declaration defaults to `infixl 50`.
+Using a custom operator before declaring its fixity in the current or an enclosing block is an error. If a fixity declaration omits its precedence, it defaults to `50`.
 
 ## Prefix Operators
 
 Declare prefix notation separately:
 
 ```brk
-prefix 70 !;
+let prefix 70 !;
 ```
 
 It supports expressions such as `!P`.
@@ -141,7 +144,7 @@ It supports expressions such as `!P`.
 Declare postfix notation with:
 
 ```brk
-postfix 80 ?;
+let postfix 80 ?;
 ```
 
 It supports expressions such as `a?`. The resulting term or proposition must still be well-formed.
@@ -151,14 +154,14 @@ It supports expressions such as `a?`. The resulting term or proposition must sti
 Give an existing operation local infix notation:
 
 ```brk
-let infix * = G.(*);
+let infixl 50 * = G.(*);
 ```
 
 The alias belongs to the current scope. It does not define a new operation or add a proof fact.
 
 ## Operator Scope
 
-Operator declarations affect parsing in the block where they are introduced. Reusing an operator from a library should accompany it with a local fixity if the module does not provide one.
+Operator declarations affect parsing from their declaration onward in the current block. Nested blocks inherit enclosing fixities; a nested declaration can shadow one, and that shadow disappears when the nested block ends. A fixity is not exported from its block or imported with a module, so code must declare the notation it uses locally, either with `let` or through a fixity-annotated operator argument.
 
 Operators and ordinary names use separate namespaces. Declaring notation does not add a ZFC constant or theorem.
 

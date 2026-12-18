@@ -98,22 +98,25 @@ The parser should use:
 Implement:
 
 ```brk
-infixl 50 *;
-infixr 50 ^;
-infix 50 =;
-prefix 70 !;
-postfix 80 ?;
+let infixl 50 *;
+let infixr 50 ^;
+let infix 50 ~~;
+let prefix 70 !;
+let postfix 80 ?;
 ```
 
 Use `infixl` for left-associative operators, `infixr` for right-associative operators, and `infix` for non-associative operators.
 
-An operator introduced with no fixity defaults to left-associative infix at precedence 50. Operator tables are lexical and introduced at the first declaration or alias in scope.
+Fixities are local to statement blocks. They may be introduced by a `let` statement or by a fixity-annotated operator argument in a type such as `Group[infixl 50 *]`, including a definition parameter type such as `G : Group[infixl 50 *]`. A declaration's result or parameter type annotation makes the fixity available in its body; a local statement makes it available after that statement. Nested statement blocks inherit enclosing fixities; a nested declaration may shadow one without changing the enclosing scope. Fixities do not escape their block or come from module imports. A custom operator used without an active fixity is an error. When a declaration omits precedence, it defaults to 50.
 
 ### Acceptance Criteria
 
 * all documented reserved words lex correctly;
 * malformed Unicode and unterminated comments produce diagnostics;
 * precedence trees match the fixed and declared precedence rules;
+* using a custom operator before its fixity declaration is rejected;
+* operator-argument fixities are active in the associated declaration body;
+* nested blocks inherit fixities, support local shadowing, and do not leak shadowed fixities;
 * bracket application cannot be parsed as multiplication;
 * the parser preserves source spans.
 

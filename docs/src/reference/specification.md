@@ -46,7 +46,6 @@ operator_char ::= "+" | "-" | "*" | "/" | "%" | "^" | "&" | "|" | "~"
                 | "@" | "$" | "?" | "<" | ">" | "!" | "=" | ":" | "#"
                 | "\\"
 expression ::= proposition | term
-type       ::= term
 integer    ::= ASCII_DIGIT+
 
 use_decl   ::= "use" dotted_path ["as" identifier] ";"
@@ -63,18 +62,19 @@ lemma_decl ::= "lemma" name "{" statement* "}"
 corollary_decl ::= "corollary" name "{" statement* "}"
                    "proof" "{" proof_statement* "}"
 
-binding      ::= identifier [":" term] ["with" proposition]
+binding      ::= identifier [":" type] ["with" proposition]
 binding_list ::= binding ("," binding)*
-grouped_binding ::= identifier ("," identifier)* ":" term ["with" proposition]
-let_binding  ::= identifier [":" term] ["=" term] ["with" proposition]
-               | identifier ("," identifier)* ":" term
+grouped_binding ::= identifier ("," identifier)* ":" type ["with" proposition]
+let_binding  ::= identifier [":" type] ["=" term] ["with" proposition]
+               | identifier ("," identifier)* ":" type
                | identifier "=" "the" binding ("{" proposition "}" | ", " proposition) "by" source
                | fixity_declaration ["=" term]
 signature    ::= [ "[" parameters "]" ] [ ":" type ]
 parameters   ::= parameter ("," parameter)*
-parameter    ::= identifier [":" term]
+parameter    ::= identifier [":" type]
 
 statement  ::= "suppose" proposition ";"
+             | "suppose" proposition "{" statement* "}"
              | "suppose" binding_list ";"
              | "suppose" grouped_binding ";"
              | "let" let_binding ";"
@@ -94,24 +94,29 @@ quantified ::= ("forall" | "exists" | "exists!") (binding_list | grouped_binding
                ("{" proposition "}" | ", " proposition)
 atom       ::= membership | equality | function_type | "(" proposition ")"
              | identifier | literal | true | false
-             | "lambda" identifier [":" term] "{" expression "}"
+             | "lambda" identifier [":" type] "{" expression "}"
              | "{" term ":" term "|" proposition "}"
 
 equality   ::= term "=" term | term "!=" term
-membership ::= term ":" term
-function_type ::= term "->" term | "(" term ("," term)* ")" "->" term
+membership ::= term ":" type
+function_type ::= type "->" type | "(" type ("," type)* ")" "->" type
 term       ::= juxtaposition (operator juxtaposition)*
 juxtaposition ::= atom_term atom_term*
 atom_term  ::= identifier | literal | "{" expression_list "}" | "(" expression ")"
              | atom_term "[" expression_list "]" | atom_term "." identifier
 expression ::= proposition | term
 expression_list ::= expression ("," expression)*
-fixity_declaration ::= ("infix" | "infixl" | "infixr") [precedence] operator
-                     | ("prefix" | "postfix") [precedence] operator
+type       ::= type_application | term
+type_application ::= dotted_name "[" type_argument_list "]"
+type_argument_list ::= type_argument ("," type_argument)*
+type_argument ::= type | operator_argument
+operator_argument ::= operator | fixity_annotation operator
+fixity_annotation ::= ("infix" | "infixl" | "infixr" | "prefix" | "postfix") [precedence]
+fixity_declaration ::= fixity_annotation operator
 precedence ::= integer
 ```
 
-Whitespace never creates a binding. Operator declarations define infix precedence outside the kernel grammar.
+Whitespace never creates a binding. Fixities are local: they may be declared by a `let` statement or attached to an operator argument in a type application. There are no module-global operator fixities.
 
 ## 2A. Lexical and AST Contract
 
@@ -156,6 +161,7 @@ TermVariable { name: Identifier }
 TermConstant { name: DottedName }
 TermNumber { digits: String }
 TermFunction { name: DottedName, arguments: Term[] }
+TermOperator { operator: Operator, fixity: Fixity? }
 TermTuple { elements: Term[] }
 TermSet { elements: Term[] }
 TermDot { base: Term, field: Identifier }
@@ -212,7 +218,7 @@ LetBinding
   | Constrained { name: Identifier, type: Term, property: Proposition? }
   | Witness { name: Identifier, type: Term, property: Proposition?, evidence: Source }
   | Definite { name: Identifier, description: Binding, evidence: Source }
-  | OperatorAlias { fixity: Fixity, operator: Operator, target: Term }
+  | OperatorFixity { fixity: Fixity, operator: Operator, target: Term? }
 Fixity = Infix { precedence: Integer, associativity: Associativity }
        | Prefix { precedence: Integer }
        | Postfix { precedence: Integer }
@@ -220,6 +226,8 @@ Associativity = Left | Right | Non
 TheoremKind = Theorem | Lemma | Corollary
 ProofObject
 ```
+
+`TermOperator` represents an operator value passed as a type argument, optionally with its local fixity. The fixity affects parsing in the containing declaration or statement scope; it is notation metadata, not an additional mathematical argument to the structure.
 
 ## 3. Operator Precedence
 
@@ -243,21 +251,39 @@ Infix, prefix, and postfix AST construction is deterministic:
 * prefix operators bind from the operator through the longest valid operand;
 * postfix operators bind to the preceding atom and then bind at their declared precedence;
 
-After name resolution, unresolved custom operators reject with `B0018`. Redeclarations in the same scope reject with `B0019`.
+Using a custom operator without an active local fixity rejects with `B0018`. A fixity declared later in the block does not apply retroactively. Redeclaring the same operator in one scope rejects with `B0019`; a nested scope may shadow an outer fixity.
 
 Bracket syntax always denotes function application. `f x` is never function application; it means multiplication. An unparenthesized ambiguity is rejected rather than guessed.
 
-Operators are identifiers or symbolic names introduced in scope with an optional fixity declaration:
+Custom symbolic operators are available only after a local fixity declaration. Fixity can be introduced either by a `let` statement or by annotating an operator argument in a type application:
 
-* `infix 50 *;` declares non-associative infix use at precedence 50.
-* `infixl 50 *;` declares left-associative infix use at precedence 50.
-* `infixr 50 *;` declares right-associative infix use at precedence 50.
-* `let infix * = G.(*);` declares a local infix alias with the default precedence.
-* `prefix 70 !;` declares prefix use.
-* `postfix 80 ?;` declares postfix use.
-* Introducing an operator in `let` or `define` without a fixity declaration defaults to `infixl 50`.
+```brk
+let infix 50 ~~;
+let infixl 50 +;
+let infixr 40 ^;
+let prefix 70 !;
+let postfix 80 ?;
+```
 
-Precedence values are integers from 1 through 199. Fixed syntax reserves all levels from 200 upward. Operators with the same precedence associate according to their fixity declaration. Redeclaration of fixity in the same scope is an error.
+An operator alias can be introduced with `= term`:
+
+```brk
+let infixl * = G.(*);
+```
+
+An operator parameter can carry its fixity into a definition body:
+
+```brk
+define G : Group[infixl 50 *] {
+    ...
+}
+```
+
+The same form is available in a definition parameter type, for example `define f[G : Group[infixl 50 *]] : Prop { ... }`; the fixity is available in `f`'s body. Both forms introduce notation local to the containing statement block. A fixity in a definition's type is available in its body; one in a `suppose` binding is available after that statement; a `let` fixity is available after its statement. Nested blocks inherit these fixities, may shadow them, and do not export their own declarations. Do not declare the same operator twice in one scope.
+
+An unannotated operator argument such as `Group[*]` supplies the operation but no fixity; use `Group[infixl 50 *]` when the body needs infix notation. Without an explicit precedence, precedence defaults to 50; the required keyword determines associativity. A `let` fixity declaration without `= term` resolves its operator in the active environment; with `= term`, it aliases the operator to that target.
+
+Precedence values are integers from 1 through 199. Fixed syntax reserves all levels from 200 upward. Operators with the same precedence associate according to their fixity declaration. Redeclaring a fixity in the same scope is an error.
 
 Fixed internal precedence is:
 
@@ -698,13 +724,13 @@ name(parameters, operation, instance) <=> conjunction(requirement*)
 
 Each requirement is included in the predicate. `as label` splits the requirement into a named conjunct, making `instance.label` available.
 
-A named structure is not a proposition by itself. `S : Group[*]` means `S` satisfies the elaborated Group predicate with operation `*`.
+A named structure is not a proposition by itself. `S : Group[*]` means `S` satisfies the elaborated Group predicate with operation `*`, without introducing notation. `S : Group[infixl 50 *]` supplies the same operation and makes `*` available with that fixity in the containing scope.
 
 ### Bundled and unbundled forms
 
-* `suppose G : Group[+]` binds `+` in the local operator namespace and unfolds its requirements.
+* `suppose G : Group[infixl 50 +]` binds `+` with its local fixity and unfolds the requirements.
 * `suppose G : Group` bundles the operation and fields in `G`; its operation is referenced as `G.(*)`.
-* `let infix * = G.(*);` is a checked local alias for a bundled operation.
+* `let infixl 50 * = G.(*);` is a checked local alias for a bundled operation.
 
 ### Named axioms
 
@@ -782,7 +808,7 @@ suppose not P {
 
 ## 15. Local Definitions and Helper Lemmas
 
-Local symbols are introduced with `let`. Local names, witnesses, equalities, and operator aliases are scoped to the current block.
+Local symbols are introduced with `let`. Local names, witnesses, equalities, and operator aliases are scoped to the current block. Operator fixities are inherited by nested statement blocks and disappear when their declaring block ends; a nested block may shadow an inherited fixity without changing the parent.
 
 A helper theorem is declared normally as `lemma`:
 
@@ -824,7 +850,7 @@ The checker emits stable diagnostic codes:
 * `B0015` missing structure requirement
 * `B0016` invalid enum exhaustiveness
 * `B0017` invalid record field
-* `B0018` operator ambiguity
+* `B0018` unresolved or ambiguous custom operator
 * `B0019` operator redeclaration
 * `B0020` function argument outside domain
 * `B0021` unproved placeholder or unresolved `sorry`
