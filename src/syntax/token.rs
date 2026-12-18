@@ -1,18 +1,22 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     pub content: TokenKind,
     pub position: TokenPosition,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileID(pub u32);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenPosition {
     pub file_id: FileID,
-    pub index: u32, // Index of the first character in the file string
-    pub column: u32, // Index of the first character in the line
+    pub index: u32,  // Character offset in the source file
+    pub column: u32, // Character column of the first character
     pub line: u32,
-    pub length: u16,
+    pub length: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     // Literals
     Identifier(String),
@@ -24,17 +28,24 @@ pub enum TokenKind {
     Infix, // non-associative operators, requires parentheses
     Infixl,
     Infixr,
+    Prefix,
+    Postfix,
+    Axiom,
     Define,
     Theorem,
+    Lemma,
+    Corollary,
     Proof,
     Suppose, // hypothesis declaration
-    Let, // hypothesis declaration
+    Let,     // hypothesis declaration
     Then,
+    The,
     As,
     By,
     With,
     Forall,
     Exists,
+    ExistsBang,
     And,
     Or,
     Not,
@@ -42,6 +53,11 @@ pub enum TokenKind {
     Set,
     True,
     False,
+    Sorry,
+
+    Enum,
+    Struct,
+    Lambda,
 
     // Imperative Keywords
     If,
@@ -64,15 +80,15 @@ pub enum TokenKind {
     Dot,      // .
 
     // Core Operators
-    Colon,    // :
-    NotColon, // !:
-    ColonEq,  // :=
-    Eq,       // =
-    NotEq,    // !=
-    Arrow,    // ->
-    FatArrow, // =>
-    DoubleColon, // ::
-    DoubleArrow, // <=>
+    Colon,            // :
+    NotColon,         // !:
+    ColonEq,          // :=
+    Eq,               // =
+    NotEq,            // !=
+    Arrow,            // ->
+    FatArrow,         // =>
+    DoubleColon,      // ::
+    DoubleArrow,      // <=>
     Operator(String), // Custom Operator
 
     Eof, // End of file
