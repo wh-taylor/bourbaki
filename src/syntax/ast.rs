@@ -35,12 +35,16 @@ pub enum Declaration {
         parameters: Vec<Parameter>,
         type_annotation: Option<Node<Term>>,
         body: Option<Vec<Node<Statement>>>,
-        value: Option<Node<Term>>,
+        value: Option<Expression>,
     },
     AxiomDefine {
         name: String,
         parameters: Vec<Parameter>,
         type_annotation: Node<Term>,
+    },
+    AxiomTheorem {
+        name: String,
+        signature: Vec<Node<Statement>>,
     },
     Theorem {
         kind: TheoremKind,
@@ -73,7 +77,8 @@ pub enum Statement {
         proposition: Node<Proposition>,
         body: Vec<Node<Statement>>,
     },
-    Let(LetBinding),
+    SupposeBindings(Vec<Binding>),
+    Let(Vec<LetBinding>),
     The {
         binding: Binding,
         evidence: String,
@@ -88,7 +93,7 @@ pub enum Statement {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding {
-    pub name: String,
+    pub names: Vec<String>,
     pub type_annotation: Option<Node<Term>>,
     pub proposition: Option<Node<Proposition>>,
 }
@@ -101,11 +106,22 @@ pub enum LetBinding {
         value: Option<Node<Term>>,
         proposition: Option<Node<Proposition>>,
     },
+    Definite {
+        name: String,
+        description: Binding,
+        evidence: String,
+    },
     OperatorFixity {
         operator: String,
         fixity: Fixity,
         target: Option<Node<Term>>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expression {
+    Term(Node<Term>),
+    Proposition(Node<Proposition>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +147,7 @@ pub enum Fixity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Proposition {
+    Term(Node<Term>),
     Identifier(String),
     Boolean(bool),
     Equality {
@@ -162,6 +179,10 @@ pub enum Proposition {
         body: Box<Node<Proposition>>,
         unique: bool,
     },
+    FunctionType {
+        domain: Node<Term>,
+        codomain: Node<Term>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +201,15 @@ pub enum Term {
     },
     Tuple(Vec<Node<Term>>),
     Set(Vec<Node<Term>>),
+    SetBuilder {
+        binding: Box<Binding>,
+        proposition: Box<Node<Proposition>>,
+    },
+    Lambda {
+        parameter: String,
+        type_annotation: Option<Box<Node<Term>>>,
+        body: Box<Expression>,
+    },
     Dot {
         base: Box<Node<Term>>,
         field: String,
@@ -201,5 +231,13 @@ pub enum Term {
     Postfix {
         operator: String,
         operand: Box<Node<Term>>,
+    },
+    Arrow {
+        domain: Box<Node<Term>>,
+        codomain: Box<Node<Term>>,
+    },
+    TupleArrow {
+        domains: Vec<Node<Term>>,
+        codomain: Box<Node<Term>>,
     },
 }
