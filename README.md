@@ -10,10 +10,10 @@ Bourbaki is not an automated theorem prover. It verifies explicit proof steps an
 
 ```brk
 theorem identity {
-    suppose P : Prop;
+    fix P : Prop;
     then P => P;
 } proof {
-    suppose P : Prop;
+    fix P : Prop;
     suppose P {
         then P;
     }
@@ -81,4 +81,4 @@ The generated book is written to `docs/book`.
 
 ## Project Status
 
-The language design and implementation plan are documented. Parser, kernel, cache, CLI, and language-server implementation are the next stage.
+The lexer, parser, and initial name and module resolver are implemented. Elaboration, kernel, cache, CLI, and language-server implementation remain.

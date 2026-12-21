@@ -51,7 +51,7 @@ integer ::= ASCII_DIGIT+
 path_ids ::= path_id ("," path_id)*
 path_id ::= identifier ("." identifier)*
 
-use ::= "use" path_id ["as" identifier] ";"
+use ::= "use" (path_id ["as" identifier] | path_id "." "(" [fixity_annotation] operator ")") ";"
 define ::= "define" introduced_symbol ":" identifier ["[" introduced_symbols "]"] "{" statement* "}"
     | "define" infixed_symbols ["with" expression] ["as" identifier] ["by" path_ids] ";"
 theorem ::= ("theorem" | "lemma" | "corollary") identifier
@@ -118,13 +118,7 @@ Each syntax node has a file-local `NodeId` and a `SourceSpan`. Character offsets
 
 ## 3. Operator Precedence
 
-Juxtaposition is parsed before declared operators and forms a `Juxtaposition` expression. After name resolution, it may elaborate to:
-
-* multiplication for numeric or ring-like terms;
-* implicit scalar multiplication for named algebra types;
-* an ambiguity diagnostic if no unique operation can be resolved.
-
-The kernel does not infer the meaning of juxtaposition. Resolution must select a declared multiplication operation or reject it.
+Juxtaposition is parsed before declared operators and forms a `Juxtaposition` expression. It denotes the in-scope infix operator `*`: `a b` applies the same operator as `a * b`. Name resolution records that operator and rejects juxtaposition if no infix `*` is in scope. Juxtaposition itself needs no active fixity declaration, because its grouping is fixed; spelling the operator explicitly still requires an active fixity. Its operands and result are type-checked during elaboration.
 
 Equal-precedence infix operators associate left for `infixl` and right for `infixr`. Non-associative or mixed-associativity chains at the same precedence require parentheses. Prefix and postfix operators bind at their declared precedence.
 
@@ -165,7 +159,7 @@ define G : Group[infixl 50 *] {
 }
 ```
 
-An introduced operator's fixity applies in its shared condition and `with` expression, and in its scoped body or the remainder of its enclosing scope for a flat introduction. Quantifier fixities are local to the quantifier body. Nested statement blocks may shadow fixities and do not export them. Neither attached nor standalone proofs inherit fixities from a theorem signature.
+An introduced operator's fixity applies in its shared condition and `with` expression, and in its scoped body or the remainder of its enclosing scope for a flat introduction. Quantifier fixities are local to the quantifier body. Nested statement blocks may shadow fixities and do not export them. Neither attached nor standalone proofs inherit fixities from a theorem signature. An operator import with an explicit fixity declares that local fixity from the import onward; importing a module or an unannotated operator does not.
 
 ## 4. Binding and Scope
 
@@ -176,6 +170,7 @@ Bourbaki has lexical scope.
 * `use module.path;` makes the top module available for qualified access.
 * `use module.path.Name;` imports `Name` into the local scope.
 * `use module.path.Name as Alias;` imports `Name` under `Alias`.
+* `use module.path.(infixl 50 +);` imports an operator form with a local fixity.
 * A theorem signature is a scope containing every signature premise and the goal.
 * Attached and standalone proofs start without the theorem signature's suppositions or fixities.
 * `suppose P { ... }` introduces $P$ only inside the block and adds $P => Q$ outside if $Q$ is proved.
@@ -212,7 +207,7 @@ An identifier may not shadow a reserved word. Labels must be unique in the scope
 
 In a theorem signature, every premise must be reintroduced in the proof block. This is a completeness rule, not an inference rule.
 
-Quantified names in `forall x, y { P }` bind in the same scope and denote nested universal quantifiers. `suppose` accepts propositions, not a declaration list.
+Quantified names in `forall x, y { P }` bind in the same scope and denote nested universal quantifiers. `suppose` accepts propositions, not a declaration list: its names must already be declared, for example by `fix P : Prop;`.
 
 ### `fix` and `let`
 
@@ -262,7 +257,7 @@ then Q by H;
 then Q as L by H, library.rule;
 ```
 
-A source name resolves to a proof fact in $\Gamma$ or to a theorem proof object. It may not resolve to a definition, arbitrary element, witness name, or operator alias. The kernel first verifies that the cited object has the exact conclusion required by $Q$, or is an applicable implication/rule source with one kernel elimination step.
+A source name resolves to a proof fact in $\Gamma$, a theorem proof object, or a structure predicate as described in Section 11. It may not resolve to an arbitrary definition, element, witness name, or operator alias. The kernel first verifies that the cited object has the exact conclusion required by $Q$, or is an applicable implication/rule source with one kernel elimination step.
 
 `then Q by H` performs no implicit multi-step search. It may apply at most:
 
@@ -322,7 +317,7 @@ It may bind the premise to a label different from the signature label. A signatu
 
 A proof may contain more than one `then`, but the final proof object must prove exactly the signature conclusion.
 
-`lemma` elaborates exactly as `theorem`. `corollary` has the same proof semantics, but its proof and signature may cite only previously declared results. Neither changes the trusted inference rules.
+`lemma` elaborates exactly as `theorem`. `corollary` has the same proof semantics, but its proof and signature may cite only previously declared results: earlier declarations in its own module or results in its module's transitive imports. This also applies to standalone proofs in another module. Neither changes the trusted inference rules.
 
 ## 7. Proof Objects
 
@@ -547,9 +542,17 @@ use algebra;
 use algebra.groups;
 use algebra.groups.Group;
 use algebra.groups.Group as AbstractGroup;
+use algebra.groups.(+);
+use algebra.groups.(infixl 50 *);
 ```
 
 `use module.path;` makes the module accessible through its dotted name. `use module.path.Name;` imports `Name` into the local scope. `as` renames the final module or declaration.
+
+For an unaliased module import, existing ancestor modules are loaded and available for qualified access; missing ancestor source files do not prevent access to the imported module. Loaded ancestors participate in module dependency and cycle checks.
+
+If an import path or any of its module prefixes names both a module namespace and a declaration, it is ambiguous, including when the namespace has no source file of its own. Operator imports do not support `as`: an unannotated import brings all exported forms of that spelling into scope without declaring a fixity, while an annotated import selects one form and declares its local parsing fixity. An unannotated operator value is ambiguous if multiple forms are visible.
+
+Module and declaration paths are resolved before elaboration. Lookup of fields on values, including proof paths such as `instance.law`, is deferred until the instance's type and structure or record members are known; the base name is still resolved immediately. Once a member is identified, elaboration must validate it and enforce any resulting dependency-cycle and corollary-order restrictions.
 
 There are no implicit global imports except `Set`, `Prop`, `true`, `false`, core propositions, and built-in ZFC notation.
 
@@ -569,8 +572,8 @@ A named structure is not a proposition by itself. An application such as `S : Gr
 
 ### Bundled and unbundled forms
 
-* `let infixl 50 +;` followed by `suppose G : Group[(+)];` introduces `+` first, then asserts the unbundled structure requirements for that operator.
-* `suppose G : Group` bundles the operation and fields in `G`; its operation is referenced as `G.(*)`.
+* `let infixl 50 +; fix G; suppose G : Group[(+)];` introduces `+` and `G` first, then asserts the unbundled structure requirements for that operator.
+* `fix G; suppose G : Group;` bundles the operation and fields in `G`; its operation is referenced as `G.(*)`.
 * `let infixl 50 * with (*) = G.(*);` is a checked local alias for a bundled operation.
 
 ### Named axioms

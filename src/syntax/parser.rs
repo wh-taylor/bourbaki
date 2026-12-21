@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::syntax::{
     ast::{
         Associativity, AstFile, Declaration, Expression, Fixity, IntroducedSymbol, Node, NodeId,
-        OperatorForm, Quantifier, SourceSpan, Statement, TheoremKind,
+        OperatorForm, OperatorImport, Quantifier, SourceSpan, Statement, TheoremKind,
     },
     token::{FileID, Token, TokenKind, TokenPosition},
 };
@@ -137,12 +137,61 @@ impl Parser {
 
     fn parse_use(&mut self) -> Result<Node<Declaration>, ParseError> {
         let start = self.expect_kind(TokenKind::Use, "use")?;
-        let path = self.parse_path()?;
-        let alias = self.parse_label()?;
+        let mut path = vec![self.expect_identifier()?.0];
+        let mut operator = None;
+        while matches!(self.current().content, TokenKind::Dot) {
+            self.advance();
+            if matches!(self.current().content, TokenKind::LParen) {
+                let opening = self.advance();
+                let fixity = if self.starts_fixity() {
+                    Some(self.parse_fixity()?)
+                } else {
+                    None
+                };
+                let name = self
+                    .current_operator()
+                    .ok_or_else(|| self.unexpected("an operator"))?;
+                if fixity.is_some() && Self::builtin_fixity(&name).is_some() {
+                    return Err(self.operator_error(ParseErrorKind::BuiltinOperatorRebinding(name)));
+                }
+                self.advance();
+                let end = self.expect_kind(TokenKind::RParen, ")")?;
+                operator = Some(self.node(
+                    span_between(&opening.position, &end.position),
+                    OperatorImport {
+                        operator: name,
+                        fixity,
+                    },
+                ));
+                break;
+            }
+            path.push(self.expect_identifier()?.0);
+        }
+        let alias = if operator.is_none() {
+            self.parse_label()?
+        } else {
+            None
+        };
         let end = self.expect_kind(TokenKind::Semi, ";")?;
+        if let Some(Node {
+            kind:
+                OperatorImport {
+                    operator: name,
+                    fixity: Some(fixity),
+                },
+            span,
+            ..
+        }) = &operator
+        {
+            self.install_fixities(vec![(name.clone(), *fixity, span.clone())])?;
+        }
         Ok(self.node(
             span_between(&start.position, &end.position),
-            Declaration::Use { path, alias },
+            Declaration::Use {
+                path,
+                alias,
+                operator,
+            },
         ))
     }
 
@@ -1565,7 +1614,7 @@ mod tests {
         assert_eq!(file.kind.declarations.len(), 8);
         assert!(matches!(
             &file.kind.declarations[0].kind,
-            Declaration::Use { path, alias: Some(alias) }
+            Declaration::Use { path, alias: Some(alias), .. }
                 if path == &["algebra", "groups"] && alias == "Groups"
         ));
         assert!(matches!(
@@ -1611,6 +1660,38 @@ mod tests {
             Declaration::Axiom { declaration }
                 if matches!(declaration.kind, Declaration::Define { .. })
         ));
+    }
+
+    #[test]
+    fn operator_imports_can_declare_local_fixity() {
+        file("use algebra.(infixl 50 +); theorem t {} proof { then a + b; }");
+        file(
+            "use algebra.(prefix 70 -); use algebra.(infixl 50 -); \
+              theorem t {} proof { then -a - b; }",
+        );
+        file("use algebra.(+); theorem t {} proof { then algebra.(+); }");
+        assert!(matches!(
+            parser("use algebra.(+); theorem t {} proof { then a + b; }")
+                .parse_file_complete()
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::MissingFixity(ref op) if op == "+"
+        ));
+        assert!(
+            parser("use algebra.(infixl 0 +);")
+                .parse_file_complete()
+                .is_err()
+        );
+        assert!(
+            parser("use algebra.(infixl =);")
+                .parse_file_complete()
+                .is_err()
+        );
+        assert!(
+            parser("use algebra.(+) as plus;")
+                .parse_file_complete()
+                .is_err()
+        );
     }
 
     #[test]

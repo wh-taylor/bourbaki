@@ -104,6 +104,7 @@ The fixity in `define G : Group[infixl 50 *] { ... }` is available in the declar
 
 ```brk
 let infixl 50 +;
+fix G;
 suppose G : Group[(+)];
 ```
 
@@ -177,7 +178,7 @@ The alias belongs to the current scope. Its equality must be justified like any 
 
 ## Operator Scope
 
-Operator declarations affect parsing from their declaration onward in the current block. Nested blocks inherit enclosing fixities; a nested declaration can shadow one, and that shadow disappears when the nested block ends. A fixity is not exported from its block or imported with a module, so code must declare the notation it uses locally, for example with `let` or a structure declaration parameter.
+Operator declarations affect parsing from their declaration onward in the current block. Nested blocks inherit enclosing fixities; a nested declaration can shadow one, and that shadow disappears when the nested block ends. A fixity is not exported from its block or imported with a module. Declare notation locally with `let`, a structure declaration parameter, or an explicitly annotated operator import such as `use algebra.(infixl 50 +);`.
 
 Operators and ordinary names use separate namespaces. Declaring notation does not add a ZFC constant or theorem.
 

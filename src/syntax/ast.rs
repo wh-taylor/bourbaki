@@ -29,6 +29,7 @@ pub enum Declaration {
     Use {
         path: Vec<String>,
         alias: Option<String>,
+        operator: Option<Node<OperatorImport>>,
     },
     Structure {
         symbol: Node<IntroducedSymbol>,
@@ -55,6 +56,12 @@ pub enum Declaration {
     Axiom {
         declaration: Box<Node<Declaration>>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorImport {
+    pub operator: String,
+    pub fixity: Option<Fixity>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +127,7 @@ pub enum Fixity {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OperatorForm {
     Prefix,
     Infix,

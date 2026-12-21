@@ -109,11 +109,13 @@ let postfix 80 ? with P[(?)];
 
 Use `infixl` for left-associative operators, `infixr` for right-associative operators, and `infix` for non-associative operators.
 
-Fixities are local to declarations and statement blocks. Structure declaration parameters such as `define G : Group[infixl 50 *] { ... }` introduce fixities for the body; `fix`, `let`, `let!`, and quantifiers can also introduce operators. A structure application such as `Group[(*)]` uses an existing operator value and introduces no fixity. A spelling may have both a prefix and an infix or postfix form, but not infix and postfix in the same scope. Nested scopes may shadow the prefix and infix/postfix forms independently. Fixities do not escape their declaration or block or come from module imports. A custom operator used without an active fixity is an error. An unannotated introduced operator defaults to non-associative infix at precedence 50; an annotation without precedence defaults to 50.
+Fixities are local to declarations and statement blocks. Structure declaration parameters such as `define G : Group[infixl 50 *] { ... }` introduce fixities for the body; `fix`, `let`, `let!`, and quantifiers can also introduce operators. A structure application such as `Group[(*)]` uses an existing operator value and introduces no fixity. A spelling may have both a prefix and an infix or postfix form, but not infix and postfix in the same scope. Nested scopes may shadow the prefix and infix/postfix forms independently. Fixities do not escape their declaration or block. An explicitly annotated operator import installs the specified fixity locally; other imports do not. A custom operator used without an active fixity is an error. An unannotated introduced operator defaults to non-associative infix at precedence 50; an annotation without precedence defaults to 50.
 
 The built-in operators `=`, `!=`, `:`, `!:`, and `->` have fixed meanings and fixities and cannot be introduced or rebound. Comparisons use non-associative precedence 20; `->` uses right-associative precedence 30. They remain available as operator values.
 
 Operator values can select a form explicitly, as in `(prefix -)` or `(infix -)`. Name resolution must reject an unannotated value such as `(-)` if it remains ambiguous; the parser retains it unresolved.
+
+Juxtaposition binds more tightly than declared operators and resolves to the in-scope infix `*`; it is rejected if that operator is unavailable.
 
 ### Acceptance Criteria
 
@@ -147,6 +149,9 @@ Resolve external modules as follows:
 * `use algebra.groups;` loads `algebra/groups.brk`;
 * `use algebra.groups.Group;` imports `Group` into the local scope;
 * `use algebra.groups.Group as G;` binds the imported declaration as `G`.
+* `use algebra.groups.(infixl 50 *);` imports an operator with a local fixity.
+
+The library exposes `resolution::resolve_sources` for named in-memory sources and `resolution::resolve_project` for a filesystem root and entry modules. Resolved modules retain syntax, bindings, and references. Value-member references remain deferred for type-directed resolution; the resolver currently stops at the first diagnostic.
 
 ### Acceptance Criteria
 
