@@ -4,22 +4,21 @@ This chapter explains the three distinct ways a mathematical name receives meani
 
 ## Transparent Definitions
 
-The `:=` form binds a name directly to an existing expression:
+An equality condition can bind a name directly to an existing expression:
 
 ```brk
-define Doubleton[a, b] := { a, b };
+define Empty = {};
 ```
 
-After this declaration, `Doubleton[a, b]` is definitionally equal to `{ a, b }`. It adds no new mathematical fact.
+After this declaration, `Empty` is definitionally equal to `{}`. It adds no new mathematical fact.
 
-Parameterized definitions bind every parameter explicitly:
+For a previously defined set `A`, a function can be defined using a lambda:
 
 ```brk
-define Double[a] := { a, a };
-define Pair[a, b] := { { a }, { a, b } };
+define identity = lambda x : A { x };
 ```
 
-The proof checker may unfold these definitions while checking types and propositions.
+The proof checker may unfold these definitions while checking types and propositions. `:=` is reserved for future imperative assignment and is not currently a definition form.
 
 Transparent definitions must be acyclic. Recursive transparent definitions are not a valid core feature.
 
@@ -30,9 +29,9 @@ Some objects are best introduced by their governing properties:
 ```brk
 define P : preimage[f, V] {
     then P : Set;
-    then P subset domain[f];
-    then forall x : domain[f] {
-        x : P <=> f[x] : V
+    then forall x { x : Set => (x : P => x : domain[f]) };
+    then forall x {
+        x : domain[f] => (x : P <=> f[x] : V)
     };
 }
 ```
@@ -53,8 +52,8 @@ Use `axiom theorem` for a postulated proposition:
 
 ```brk
 axiom theorem extensionality {
-    suppose A, B : Set;
-    suppose forall x : Set { x : A <=> x : B };
+    suppose A : Set and B : Set;
+    suppose forall x { x : Set => (x : A <=> x : B) };
     then A = B;
 }
 ```
@@ -63,8 +62,10 @@ An axiom theorem has no proof block. Every use records an axiom dependency.
 
 Use `axiom define` only for a genuinely primitive constant or signature:
 
+For a previously defined set `Natural`:
+
 ```brk
-axiom define successor[x : Set] : Set;
+axiom define successor : Natural -> Natural;
 ```
 
 A primitive set constant or function should not be used simply to avoid writing a construction.
@@ -74,7 +75,7 @@ A primitive set constant or function should not be used simply to avoid writing 
 There are three related symbols:
 
 * `=` is proposition equality.
-* `:=` introduces definitional equality.
+* Transparent definitions introduce definitional equality.
 * `<=>` is logical biconditional.
 
 Equality reflexivity requires no premise:
@@ -96,12 +97,6 @@ The exact replacement step should be justified by the equality fact.
 ## Equality Bindings
 
 Use `let` to create a local name with an equality:
-
-```brk
-let y = f[x];
-```
-
-This is shorthand for:
 
 ```brk
 let y with y = f[x];

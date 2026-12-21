@@ -43,11 +43,12 @@ suppose P;
 Introduces a local name:
 
 ```brk
-let x : A;
-let y = f[x];
+let u;
+let x with x : A;
+let y with y = f[x];
 ```
 
-`let x : A` introduces an arbitrary member for universal reasoning. It does not extract an existential witness.
+`let x;` introduces a fresh local name with implicit condition `true` and requires evidence of `exists x { true }`. `let x with x : A;` introduces a local member only when the active context establishes that `A` is nonempty. Freshness of `x` does not itself justify membership.
 
 ### `then`
 
@@ -77,6 +78,6 @@ The checker reports syntax errors, unresolved names, invalid scopes, and proof s
 - [Definitions and Equality](./definitions-and-equality.md) explains how names receive meaning.
 - [Libraries and Worked Proofs](./libraries-and-worked-proofs.md) combines the core forms in complete examples.
 
-The [Complete Language Specification](../specification.md) is normative; the tutorial is intended for learning from examples.
+The [Complete Language Specification](../reference/specification.md) is normative; the tutorial is intended for learning from examples.
 
 **Next:** [Writing Proofs](./writing-proofs.md).

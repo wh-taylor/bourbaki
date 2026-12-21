@@ -4,7 +4,11 @@ This chapter defines the normative surface syntax, elaboration rules, proof obje
 
 ## 1. Lexical Syntax
 
-Identifiers start with a Unicode alphabetic character or `_`, then continue with Unicode alphanumeric characters, `_`, or `'`. Operators are maximal runs of `operator_char` characters declared with `infix`, `prefix`, or `postfix`. Delimiters are not operator characters. The lexer scans each run as a whole, then maps exact built-in spellings (`:`, `!:`, `:=`, `=`, `!=`, `->`, `=>`, `::`, and `<=>`) to their dedicated token kinds; every other run becomes `Operator(spelling)`. A comment opener `//` terminates an operator run and begins a comment. Within an identifier, `'` is an identifier continuation character.
+Identifiers start with a Unicode alphabetic character or `_`, then continue with Unicode alphanumeric characters, `_`, or `'`. Symbolic operators are maximal runs of `operator_char` characters. A comment opener `//` terminates an operator run and begins a comment. The exact spellings `:=`, `=>`, `<=>`, and `|` are reserved rather than custom operators; `|` separates a set builder's binder or domain from its predicate. Other symbolic spellings, including `=`, `!=`, `:`, `!:`, and `->`, are operators; the latter five have predefined fixities.
+
+`:=` is reserved for future imperative assignment. Assignment is not part of the current grammar.
+
+An identifier enclosed in backticks is an operator token: `` `subset` `` produces `Operator("subset")`. The contents must be exactly one valid, non-reserved identifier; empty, malformed, reserved-word, and unterminated forms are lexical errors. Backticks are not part of the spelling. A bare `subset` remains an identifier.
 
 Whitespace is insignificant except inside strings and comments. Comments begin with `//` and continue to the end of the line.
 Source files are limited to `u32::MAX - 1` Unicode scalar values so zero-based offsets and one-based line and column positions fit in `u32`; exceeding this limit is a lexical error.
@@ -14,7 +18,7 @@ Reserved words cannot be identifiers:
 ```text
 use, as, infix, infixl, infixr, prefix, postfix, the, sorry,
 define, axiom, theorem, lemma, corollary, proof,
-suppose, let, then, with, by,
+suppose, fix, let, let!, then, with, by,
 forall, exists, exists!, and, or, not,
 Prop, Set, true, false,
 enum, struct, lambda, if, else, while, for, return, break, continue
@@ -24,220 +28,97 @@ Numeric literals are base-10 numerals with an optional fractional part. If the d
 
 ## 2. Concrete Grammar
 
-The grammar below is the normative precedence form. `ε` means an omitted value.
+Square brackets denote an optional part, `*` means zero or more repetitions, `+` means one or more repetitions, and `|` separates alternatives. The operator expression production is a structural outline; active fixities determine its parse as described below.
 
 ```text
-file       ::= declaration*
-declaration ::= use_decl | define_decl | axiom_define | theorem_decl
-              | axiom_theorem | lemma_decl | corollary_decl
+file ::= declaration*
+declaration ::= use | define | theorem | proof | axiom
 
 identifier ::= (UnicodeAlphabetic | "_") (UnicodeAlphanumeric | "_" | "'")*
-name       ::= identifier
-symbol     ::= identifier
-label      ::= identifier
-source     ::= identifier | dotted_name
-dotted_name ::= identifier ("." identifier)*
-string     ::= '"' string_char* '"'
-string_char ::= UnicodeExceptQuoteAndBackslash | "\\" escape
-escape     ::= '"' | "\\" | "n" | "r" | "t"
-number     ::= ASCII_DIGIT+ ["." ASCII_DIGIT+]
-operator   ::= Operator(spelling)
+operator ::= symbolic_operator | "`" identifier "`"
+symbolic_operator ::= operator_char+
 operator_char ::= "+" | "-" | "*" | "/" | "%" | "^" | "&" | "|" | "~"
                 | "@" | "$" | "?" | "<" | ">" | "!" | "=" | ":" | "#"
                 | "\\"
-expression ::= proposition | term
-integer    ::= ASCII_DIGIT+
+string ::= '"' string_char* '"'
+string_char ::= UnicodeExceptQuoteAndBackslash | '\\"' | "\\\\" | "\\n" | "\\r" | "\\t"
+number ::= ASCII_DIGIT+ ["." ASCII_DIGIT+]
+preset ::= "true" | "false" | "Set" | "Prop"
+literal ::= number | string | preset
 
-use_decl   ::= "use" dotted_path ["as" identifier] ";"
-dotted_path ::= identifier ("." identifier)*
-define_decl ::= "define" symbol signature "{" statement* "}"
-              | "define" symbol parameters ":=" expression ";"
-axiom_define ::= "axiom" "define" symbol signature ";"
+integer ::= ASCII_DIGIT+
 
-theorem_decl ::= "theorem" name "{" statement* "}"
-                 "proof" "{" proof_statement* "}"
-axiom_theorem ::= "axiom" "theorem" name "{" statement* "}"
-lemma_decl ::= "lemma" name "{" statement* "}"
-               "proof" "{" proof_statement* "}"
-corollary_decl ::= "corollary" name "{" statement* "}"
-                   "proof" "{" proof_statement* "}"
+path_ids ::= path_id ("," path_id)*
+path_id ::= identifier ("." identifier)*
 
-binding      ::= identifier [":" type] ["with" proposition]
-binding_list ::= binding ("," binding)*
-grouped_binding ::= identifier ("," identifier)* ":" type ["with" proposition]
-let_binding  ::= identifier [":" type] ["=" term] ["with" proposition]
-               | identifier ("," identifier)* ":" type
-               | identifier "=" "the" binding ("{" proposition "}" | ", " proposition) "by" source
-               | fixity_declaration ["=" term]
-signature    ::= [ "[" parameters "]" ] [ ":" type ]
-parameters   ::= parameter ("," parameter)*
-parameter    ::= identifier [":" type]
+use ::= "use" path_id ["as" identifier] ";"
+define ::= "define" introduced_symbol ":" identifier ["[" introduced_symbols "]"] "{" statement* "}"
+    | "define" infixed_symbols ["with" expression] ["as" identifier] ["by" path_ids] ";"
+theorem ::= ("theorem" | "lemma" | "corollary") identifier
+    "{" statement* "}" ["proof" "{" statement* "}"]
+proof ::= "proof" path_id "{" statement* "}"
+axiom ::= "axiom" (theorem | define)
 
-statement  ::= "suppose" proposition ";"
-             | "suppose" proposition "{" statement* "}"
-             | "suppose" binding_list ";"
-             | "suppose" grouped_binding ";"
-             | "let" let_binding ";"
-             | "the" binding ("{" proposition "}" | ", " proposition) "by" source ";"
-             | "sorry" ";"
-             | "then" proposition (["by" source] ["as" label]
-                                  | ["as" label] ["by" source]) ";"
-proof_statement ::= statement
+infixed_symbols ::= introduced_symbols [infix_operator expression]
+introduced_symbols ::= introduced_symbol ("," introduced_symbol)*
+introduced_symbol ::= identifier | [fixity_annotation] introduced_operator
+introduced_operator ::= operator
+fixity_annotation ::= ("infix" | "infixl" | "infixr" | "prefix" | "postfix") [integer]
+operator_form ::= "prefix" | "infix" | "postfix"
 
-proposition ::= implication
-implication ::= biconditional ["=>" implication]
-biconditional ::= disjunction ["<=>" biconditional]
+statement ::= "suppose" expression ["as" identifier] (";" | "{" statement* "}")
+    | "fix" infixed_symbols ["with" expression] ["as" identifier] (";" | "{" statement* "}")
+    | ("let" | "let!") infixed_symbols ["with" expression] ["as" identifier] ["by" path_ids] (";" | "{" statement* "}")
+    | "then" expression ["as" identifier] ["by" path_ids] ";"
+    | "sorry" ";"
+
+quantifier ::= "forall" | "exists" | "exists!"
+
+expressions ::= expression ("," expression)* [","]
+expression ::= implication ["<=>" implication]
+implication ::= disjunction ["=>" implication]
 disjunction ::= conjunction ("or" conjunction)*
-conjunction ::= unary ("and" unary)*
-unary      ::= "not" unary | quantified | atom
-quantified ::= ("forall" | "exists" | "exists!") (binding_list | grouped_binding)
-               ("{" proposition "}" | ", " proposition)
-atom       ::= membership | equality | function_type | "(" proposition ")"
-             | identifier | literal | true | false
-             | "lambda" identifier [":" type] "{" expression "}"
-             | "{" term ":" term "|" proposition "}"
-
-equality   ::= term "=" term | term "!=" term
-membership ::= term ":" type
-function_type ::= type "->" type | "(" type ("," type)* ")" "->" type
-term       ::= juxtaposition (operator juxtaposition)*
-juxtaposition ::= atom_term atom_term*
-atom_term  ::= identifier | literal | "{" expression_list "}" | "(" expression ")"
-             | atom_term "[" expression_list "]" | atom_term "." identifier
-expression ::= proposition | term
-expression_list ::= expression ("," expression)*
-type       ::= type_application | term
-type_application ::= dotted_name "[" type_argument_list "]"
-type_argument_list ::= type_argument ("," type_argument)*
-type_argument ::= type | operator_argument
-operator_argument ::= operator | fixity_annotation operator
-fixity_annotation ::= ("infix" | "infixl" | "infixr" | "prefix" | "postfix") [precedence]
-fixity_declaration ::= fixity_annotation operator
-precedence ::= integer
+conjunction ::= negation ("and" negation)*
+negation ::= "not" negation | quantification | lambda | operator_expr
+quantification ::= quantifier introduced_symbols binder_body
+lambda ::= "lambda" identifier ":" expression binder_body
+binder_body ::= "{" expression "}" | "." expression
+operator_expr ::= prefix_operator* operator_operand
+    (postfix_operator | infix_operator prefix_operator* operator_operand)*
+operator_operand ::= juxtaposition | set_list | set_build
+juxtaposition ::= preatom+
+preatom ::= atom ("[" expressions "]" | "." atom)*
+atom ::= identifier | literal | "(" [operator_form] operator ")" | "(" expression ")" | tuple
+set_build ::= "{" identifier [":" expression] "|" expression "}"
+set_list ::= "{" "}" | "{" expressions "}"
+tuple ::= "(" ")" | "(" expression "," ")" | "(" (expression ",")+ expression [","] ")"
 ```
 
-The `operator` production accepts only an `Operator(spelling)` token. Exact reserved spellings `:`, `!:`, `:=`, `=`, `!=`, `->`, `=>`, `::`, and `<=>` are emitted as dedicated tokens and cannot be declared with a fixity. Other maximal runs, including `==`, are custom operator tokens.
+`symbolic_operator` excludes the exact reserved spellings `:=`, `=>`, `<=>`, and `|`; `introduced_operator` additionally excludes `=`, `!=`, `:`, `!:`, and `->`. `prefix_operator`, `infix_operator`, and `postfix_operator` are operators with the corresponding active fixity; their positions and grouping are resolved using precedence climbing. `=`, `!=`, `:`, and `!:` are built-in non-associative infix operators at precedence 20; `->` is a built-in right-associative infix operator at precedence 30. Their meanings and fixities cannot be rebound, but they may be used as operator values, such as `(=)` or `(infix ->)`. Other operators used in prefix, infix, or postfix position require a local fixity. Larger precedence values bind more tightly. `and` and `or` associate left, `=>` associates right, and `<=>` is non-associative; a chain of `<=>` needs parentheses. `=>` binds more tightly than `<=>`.
 
-Whitespace never creates a binding. Fixities are local: they may be declared by a `let` statement or attached to an operator argument in a type application. There are no module-global operator fixities.
+Application and member access are suffixes applied from left to right, so `a.b[c]` means `(a.b)[c]`. Set literals and builders are operator operands but not juxtaposition atoms; write `f ({x})` rather than `f {x}`. Similarly, juxtaposition after a postfix operator requires parentheses, as in `(a !) b`.
+
+The body of a dot-form quantifier or lambda extends as far right as the enclosing expression permits. For example, `forall x. P[x] => Q` quantifies the implication; write `(forall x. P[x]) => Q` to put the implication outside the quantifier.
+
+For lambdas, the braced form takes precedence when a complete domain is followed by a braced body, preserving `lambda x : A.B { x }`. Otherwise, the first dot outside parentheses, brackets, and braces separates a dot-form lambda's domain from its body. Parenthesize dotted domains, as in `lambda x : (A.B). x`. Because decimals are single tokens, a numeric domain followed by a numeric body needs whitespace, as in `lambda x : 1. 5`.
+
+The lexer recognizes `exists!` and `let!` before scanning an identifier, including when another identifier character follows. Application arguments are nonempty; set literals may be empty; tuples may have zero or one element. Arguments, set elements, and tuple elements are expressions. Declaration brackets contain introduced symbols, not shared conditions. An application uses an operator value such as `f[(+)]` or `f[(infix +)]`, not an operator introduction such as `f[infix +]`.
 
 ## 2A. Lexical and AST Contract
 
-The lexer emits these token kinds:
+The lexer skips comments. It emits `:` and the reserved spellings `:=`, `=>`, `<=>`, and `|` as dedicated tokens; other symbolic operators, including those with predefined fixities, use `Operator`. String escapes are limited to `\"`, `\\`, `\n`, `\r`, and `\t`; any other escape is a lexical error. Raw CRLF inside a string is preserved as the two characters `\r\n`, while counting as one line break for source positions.
 
-```text
-Identifier, Number, String,
-Use, Infix, Infixl, Infixr, Prefix, Postfix, Axiom, Define, Theorem, Lemma,
-Corollary, Proof, Suppose, Let, Then, The, As, By, With, Forall, Exists,
-ExistsBang, And, Or, Not, Prop, Set, True, False, Sorry, Enum, Struct, Lambda,
-If, Else, While, For, Return, Break, Continue,
-LParen, RParen, LBracket, RBracket, LBrace, RBrace, Comma, Semi, Dot,
-Colon, NotColon, ColonEq, Eq, NotEq, Arrow, FatArrow, DoubleColon, DoubleArrow,
-Operator, Eof
-```
+The parser produces a unified expression AST, with distinct declarations for uses, structures, definitions, theorems, standalone proofs, and axiom wrappers. Statements represent `suppose`, `fix`, `let`, `then`, and `sorry`; optional statement bodies distinguish scoped from flat introductions. `let!` retains a uniqueness marker, and `exists!` retains its grouped binders. Their uniqueness conditions are elaborated after name resolution.
 
-Comments are skipped by the lexer and are not tokens or AST nodes. Whitespace and comments are excluded from canonical AST serialization. String escapes are limited to `\"`, `\\`, `\n`, `\r`, and `\t`; any other escape is a lexical error. Raw CRLF inside a string is preserved as the two characters `\r\n`, while counting as one line break for source positions.
+The parser represents a shared infix condition over multiple symbols with one right-hand side and combines it with `with`, using `true` when neither is present. Its meaning is the conjunction of the condition applied to each symbol; later elaboration must preserve binding hygiene and avoid duplicating the right-hand side in the representation. It lowers `not P` to `P => false`, grouped ordinary quantifiers to nested binders, and a multiargument application to an application to a tuple. It retains `P <=> Q` as a biconditional node to avoid exponential growth from repeatedly copying nested operands; its meaning is `(P => Q) and (Q => P)`. Introduced operator fixities are notation metadata; parenthesized operators denote values. The AST retains an explicit operator-value form when given, including for values generated from introduced operators.
 
-The canonical AST is a sum type with these required variants:
+The parser reports `NestingLimitExceeded` for inputs exceeding its resource limits. It allows at most 56 active recursive parse entries and an expression-tree depth of 128; different constructs can consume these limits at different rates.
 
-```text
-AstFile { declarations: Declaration[] }
-DeclarationUse { path: DottedName, alias: Identifier? }
-DeclarationDefine { name: Symbol, parameters: Parameter[], type: Term?, body: Statement[]?, value: Term? }
-DeclarationAxiomDefine { name: Symbol, parameters: Parameter[], type: Term }
-DeclarationTheorem { kind: TheoremKind, name: Name, signature: Statement[], proof: ProofStatement[]? }
-StatementSuppose { proposition: Proposition, label: Label? }
-StatementLet { binding: LetBinding }
-StatementThe { binding: Binding, evidence: Source }
-StatementSorry
-StatementThen { proposition: Proposition, label: Label?, source: Source? }
-PropositionImplication { left: Proposition, right: Proposition }
-PropositionBiconditional { left: Proposition, right: Proposition }
-PropositionAnd { left: Proposition, right: Proposition }
-PropositionOr { left: Proposition, right: Proposition }
-PropositionNot { proposition: Proposition }
-PropositionForall { bindings: Binding[], body: Proposition }
-PropositionExists { bindings: Binding[], body: Proposition, unique: Bool }
-PropositionEquality { left: Term, right: Term }
-PropositionMembership { term: Term, set: Term }
-TermVariable { name: Identifier }
-TermConstant { name: DottedName }
-TermNumber { digits: String }
-TermApplication { function: Term, arguments: Term[] }
-TermOperator { operator: Operator, fixity: Fixity? }
-TermTuple { elements: Term[] }
-TermSet { elements: Term[] }
-TermDot { base: Term, field: Identifier }
-TermJuxtaposition { left: Term, right: Term }
-TermInfix { operator: DottedName, associativity: Associativity,
-            left: Term, right: Term }
-TermPrefix { operator: DottedName, operand: Term }
-TermPostfix { operator: DottedName, operand: Term }
-TermArrow { domain: Term, codomain: Term }
-TermTupleArrow { domains: Term[], codomain: Term }
-```
-
-Every AST node includes:
-
-```text
-span: SourceSpan
-node_id: CanonicalNodeId
-```
-
-`node_id` is local to the parsed file and is not included in canonical proof hashes.
-
-The Rust-facing representation uses:
-
-```rust
-pub struct SourceSpan {
-    pub file_id: u32,
-    pub start_char: u32,
-    pub end_char: u32,
-    pub start_line: u32,
-    pub start_column: u32,
-}
-
-pub struct CanonicalNodeId {
-    pub file_hash: [u8; 32],
-    pub node_index: u32,
-}
-
-pub type DeclarationId = CanonicalNodeId;
-pub type ProofNodeId = CanonicalNodeId;
-pub type TheoremId = CanonicalNodeId;
-pub type TrustId = CanonicalNodeId;
-```
-
-Character offsets are Unicode scalar-value offsets, not UTF-8 byte offsets. Line numbering starts at 1 and column numbering starts at 1. A half-open span is `start_char..end_char`.
-
-The missing AST support types are:
-
-```text
-SourceSpan
-Parameter { name: Identifier, type: Term? }
-LetBinding
-  = Arbitrary { name: Identifier, type: Term }
-  | Equality { name: Identifier, term: Term }
-  | Constrained { name: Identifier, type: Term, property: Proposition? }
-  | Witness { name: Identifier, type: Term, property: Proposition?, evidence: Source }
-  | Definite { name: Identifier, description: Binding, evidence: Source }
-  | OperatorFixity { fixity: Fixity, operator: Operator, target: Term? }
-Fixity = Infix { precedence: Integer, associativity: Associativity }
-       | Prefix { precedence: Integer }
-       | Postfix { precedence: Integer }
-Associativity = Left | Right | Non
-TheoremKind = Theorem | Lemma | Corollary
-ProofObject
-```
-
-`TermOperator` represents an operator value passed as a type argument, optionally with its local fixity. The fixity affects parsing in the containing declaration or statement scope; it is notation metadata, not an additional mathematical argument to the structure.
+Each syntax node has a file-local `NodeId` and a `SourceSpan`. Character offsets are Unicode scalar-value offsets, not UTF-8 byte offsets. Lines and columns start at 1, and spans use half-open character offsets. These parser IDs are not canonical proof identifiers.
 
 ## 3. Operator Precedence
 
-The fixed precedence levels are defined by integer values in the fixed internal precedence table below. Larger values bind more tightly.
-
-Juxtaposition means multiplication for adjacent terms. It is resolved as multiplication only when the left term is not an identifier in the function namespace and the expression is not followed by `[` as a function application.
-
-Juxtaposition is parsed before declared operators and has fixed precedence above declared infix operators. It always forms a `TermJuxtaposition` node during AST construction. After name resolution, it may elaborate to:
+Juxtaposition is parsed before declared operators and forms a `Juxtaposition` expression. After name resolution, it may elaborate to:
 
 * multiplication for numeric or ring-like terms;
 * implicit scalar multiplication for named algebra types;
@@ -245,35 +126,38 @@ Juxtaposition is parsed before declared operators and has fixed precedence above
 
 The kernel does not infer the meaning of juxtaposition. Resolution must select a declared multiplication operation or reject it.
 
-Infix, prefix, and postfix AST construction is deterministic:
+Equal-precedence infix operators associate left for `infixl` and right for `infixr`. Non-associative or mixed-associativity chains at the same precedence require parentheses. Prefix and postfix operators bind at their declared precedence.
 
-* `infixl` parses equal-precedence neighboring operators from the left;
-* `infixr` parses equal-precedence neighboring operators from the right;
-* `infix` rejects a second adjacent operator at the same precedence;
-* prefix operators bind from the operator through the longest valid operand;
-* postfix operators bind to the preceding atom and then bind at their declared precedence;
+Using a custom operator without an active local fixity is an error. A fixity declared later in the block does not apply retroactively. A spelling may have one prefix and one infix or postfix form in a scope, but not both infix and postfix forms there. Duplicate forms are errors. Nested scopes may shadow either the prefix form or the infix/postfix form independently; an inner infix or postfix form hides the outer infix or postfix form. Custom fixity precedences are integers from 1 through 199, with a default of non-associative infix at precedence 50.
 
-Using a custom operator without an active local fixity rejects with `B0018`. A fixity declared later in the block does not apply retroactively. Redeclaring the same operator in one scope rejects with `B0019`; a nested scope may shadow an outer fixity.
+The default custom precedence is higher than that of the built-ins: with `infixl *`, `a * b = c` groups as `(a * b) = c`. The arrow binds more tightly than membership, so `f : A -> B` groups as `f : (A -> B)`. A custom operator can deliberately be assigned a lower precedence.
 
-Bracket syntax always denotes function application, and its function may be any `atom_term`, including a parenthesized expression, dotted selection, or prior application. `f x` is never function application; it means multiplication. An unparenthesized ambiguity is rejected rather than guessed.
-
-Custom symbolic operators are available only after a local fixity declaration. Fixity can be introduced either by a `let` statement or by annotating an operator argument in a type application:
+The same spelling may denote distinct prefix and infix operators:
 
 ```brk
-let infix 50 ~~;
-let infixl 50 +;
-let infixr 40 ^;
-let prefix 70 !;
-let postfix 80 ?;
+fix prefix 70 -, infixl 50 -;
+then -a - b;
+then F[(prefix -), (infix -)];
 ```
 
-An operator alias can be introduced with `= term`:
+`(prefix -)`, `(infix -)`, and `(postfix -)` select forms as values; they do not introduce operators or declare fixities. An unannotated value such as `(-)` is valid only when name resolution identifies one operator. Name resolution must reject an ambiguous unannotated value; the parser preserves it unresolved and does not yet perform that check.
+
+Bracket syntax denotes function application. A `fix`, `let`, or `let!` introduction may declare an operator, including a condition on it:
 
 ```brk
-let infixl * = G.(*);
+fix infixl 50 *;
+fix infix 50 ~~ with P[(~~)];
+fix prefix 70 !;
+fix postfix 80 ?;
 ```
 
-An operator parameter can carry its fixity into a definition body:
+An operator alias can be expressed by equality:
+
+```brk
+let infixl * with (*) = G.(*);
+```
+
+Structure declaration parameters carry their fixities into the body:
 
 ```brk
 define G : Group[infixl 50 *] {
@@ -281,26 +165,7 @@ define G : Group[infixl 50 *] {
 }
 ```
 
-The same form is available in a definition parameter type, for example `define f[G : Group[infixl 50 *]] : Prop { ... }`; the fixity is available in `f`'s body. Both forms introduce notation local to the containing statement block. A fixity in a definition's type is available in its body; one in a `suppose` binding is available after that statement; a `let` fixity is available after its statement. Nested blocks inherit these fixities, may shadow them, and do not export their own declarations. Do not declare the same operator twice in one scope.
-
-An unannotated operator argument such as `Group[*]` supplies the operation but no fixity; use `Group[infixl 50 *]` when the body needs infix notation. Without an explicit precedence, precedence defaults to 50; the required keyword determines associativity. A `let` fixity declaration without `= term` resolves its operator in the active environment; with `= term`, it aliases the operator to that target.
-
-Precedence values are integers from 1 through 199. Fixed syntax reserves all levels from 200 upward. Operators with the same precedence associate according to their fixity declaration. Redeclaring a fixity in the same scope is an error.
-
-Fixed internal precedence is:
-
-* dot and bracket application: 400;
-* juxtaposition: 300;
-* custom infix operators: 1 through 199;
-* typed membership and equality: 200;
-* `not`: 190;
-* `and`: 180;
-* `or`: 170;
-* `=>`: 160;
-* `<=>`: 150;
-* `forall` and `exists`: 140.
-
-Thus all custom operators bind at levels below juxtaposition and dot/bracket application.
+An introduced operator's fixity applies in its shared condition and `with` expression, and in its scoped body or the remainder of its enclosing scope for a flat introduction. Quantifier fixities are local to the quantifier body. Nested statement blocks may shadow fixities and do not export them. Neither attached nor standalone proofs inherit fixities from a theorem signature.
 
 ## 4. Binding and Scope
 
@@ -312,15 +177,14 @@ Bourbaki has lexical scope.
 * `use module.path.Name;` imports `Name` into the local scope.
 * `use module.path.Name as Alias;` imports `Name` under `Alias`.
 * A theorem signature is a scope containing every signature premise and the goal.
-* A proof block is a child scope of its theorem signature.
+* Attached and standalone proofs start without the theorem signature's suppositions or fixities.
 * `suppose P { ... }` introduces $P$ only inside the block and adds $P => Q$ outside if $Q$ is proved.
-* `let` variables are visible to the end of the current block.
-* `the` definite witnesses are visible only to the end of the current block and may not escape through a conclusion.
+* Flat `fix`, `let`, and `let!` names are visible to the end of the current block; scoped introductions are visible only inside their bodies.
 * Quantifier variables shadow outer variables only when explicitly scoped; otherwise their names must be unique in the quantifier body.
 * Witness variables escape neither the block nor a conclusion that mentions them.
-* Operator aliases are local to the block containing `let infix`.
+* Introduced operator fixities are local to their introduction scope.
 
-Declaration collection precedes name resolution. Forward references to later declarations are permitted only when declaration collection has completed and the dependency graph is acyclic. Forward references that create a cycle are rejected with `B0023`.
+Declaration collection precedes name resolution. Except for the corollary restriction below, forward references to later declarations are permitted only when declaration collection has completed and the dependency graph is acyclic. Forward references that create a cycle are rejected with `B0023`.
 
 ## 5. Namespaces
 
@@ -348,55 +212,36 @@ An identifier may not shadow a reserved word. Labels must be unique in the scope
 
 In a theorem signature, every premise must be reintroduced in the proof block. This is a completeness rule, not an inference rule.
 
-Grouped declarations are sugar. `suppose P, Q : Prop;` means two flat suppositions:
+Quantified names in `forall x, y { P }` bind in the same scope and denote nested universal quantifiers. `suppose` accepts propositions, not a declaration list.
 
-```text
-suppose P : Prop;
-suppose Q : Prop;
-```
+### `fix` and `let`
 
-Similarly, `let x, y : A;` means two separate fresh local introductions. Quantifier binding lists such as `forall x, y : A { P }` bind in the same scope and desugar to nested quantified propositions.
+`fix x with P[x];` introduces an arbitrary name under a hypothetical condition. `let x with P[x];` introduces a witness and requires a derivation of `exists x { P[x] }`. Multiple names in a `let` require existence of a tuple satisfying the joint condition. Witnesses are subject to existential-elimination scope restrictions. A shared infix condition is distributed over the names: `fix x, y : A with P[x, y];` has condition `x : A and y : A and P[x, y]`.
 
-### `let`
+The implicit condition of an introduction without an infix condition or `with` clause is `true`. A label names the combined condition. A `let` may cite multiple sources; without `by`, the active context may be used.
 
-Canonical rules are:
+### `exists!` and `let!`
 
-* `let x : A;` desugars to `let x with x : A;`.
-* `let x = y;` desugars to `let x with x = y;`.
-* `let x : A with P[x];` desugars to `let x with x : A and P[x];`.
-* `let x : A with P[x] by E;` desugars to `let x with x : A and P[x] by E;`.
-
-A plain `let x : A` introduces an arbitrary fresh element for universal reasoning. It never eliminates an existential. Witness extraction requires `by E`, a fresh witness, and scope-safe elimination.
-
-### `exists!` and `the`
-
-`exists! x : A { P }` means that exactly one member of $A$ satisfies $P$:
+`exists! x { P[x] }` means that exactly one value satisfies $P$:
 
 ```brk
-exists x : A {
-    P[x] and forall y : A {
+exists x {
+    P[x] and forall y {
         P[y] => y = x
     }
 }
 ```
 
-It is a proposition sugar and may appear in `suppose`, `then`, theorem signatures, or proof contexts.
+It is a proposition sugar and may appear in `suppose`, `then`, theorem signatures, or proof contexts. Its expansion is performed after name resolution so the additional binder can be fresh.
 
-`the x : A { P } by E` introduces a definite witness. $E$ must prove `exists! x : A { P }`. The witness is local and may be used only in the remaining scope.
+`let! x with P[x] by E;` introduces a definite witness. The evidence must prove `exists! x { P[x] }`; `by` is optional when the active context supplies the evidence. Multiple introduced names require a unique tuple satisfying the joint proposition. `let! x;` has condition `true` and therefore requires unique existence for that condition.
 
 ```brk
-the x : A { P[x] } by uniqueness;
+let! x : A with P[x] by uniqueness;
 then P[x];
 ```
 
-The checked alias form is:
-
-```brk
-let x = the y : A { P[y] } by uniqueness;
-then P[x];
-```
-
-The alias form introduces `x` as the definite witness and adds `x : A` and `P[x]` to $\Gamma`. It also makes the original equality/uniqueness facts available as local consequences.
+An `as` label names the resulting combined condition.
 
 ### `then`
 
@@ -410,14 +255,12 @@ The alias form introduces `x` as the definite witness and adds `x : A` and `P[x]
 
 Uncited `then Q` may use all facts in $\Gamma$, but every derivation must terminate in a kernel proof object.
 
-`by` accepts exactly one source:
+`by` accepts one or more qualified sources:
 
 ```text
 then Q by H;
-then Q as L by H;
+then Q as L by H, library.rule;
 ```
-
-Multiple sources must be a named conjunction or theorem, not a comma-separated `by` list.
 
 A source name resolves to a proof fact in $\Gamma$ or to a theorem proof object. It may not resolve to a definition, arbitrary element, witness name, or operator alias. The kernel first verifies that the cited object has the exact conclusion required by $Q$, or is an applicable implication/rule source with one kernel elimination step.
 
@@ -436,8 +279,10 @@ An ordinary definition may introduce no unproved proposition. Transparent defini
 
 `axiom define` may introduce only a primitive constant or primitive function signature. It is not used for propositions. It extends the trusted assumption set with the declaration signature.
 
+For a previously defined set `Natural`:
+
 ```brk
-axiom define successor[x : Set] : Set;
+axiom define successor : Natural -> Natural;
 ```
 
 ### `axiom theorem`
@@ -477,7 +322,7 @@ It may bind the premise to a label different from the signature label. A signatu
 
 A proof may contain more than one `then`, but the final proof object must prove exactly the signature conclusion.
 
-`lemma` elaborates exactly as `theorem`. `corollary` elaborates exactly as `theorem`, but its proof or signature may use only previously declared results unless no later forward reference is part of the declaration collection. Neither changes the trusted inference rules.
+`lemma` elaborates exactly as `theorem`. `corollary` has the same proof semantics, but its proof and signature may cite only previously declared results. Neither changes the trusted inference rules.
 
 ## 7. Proof Objects
 
@@ -659,7 +504,7 @@ Named conclusions become kernel facts and may be serialized and reused as theore
 The language distinguishes:
 
 * propositional equality, written `=`;
-* definitional equality, written `:=` only in declarations;
+* definitional equality, introduced by transparent definitions;
 * logical biconditional, written `<=>`.
 
 Transparent definitions are weak-head normalized while elaborating and checking. Full definitional normalization is allowed but must terminate. Recursive transparent definitions are forbidden.
@@ -678,7 +523,7 @@ Functions are applied with brackets. Bracket application is total only if the ar
 
 Partial functions are not first-class in the core. An operation outside the domain must use a proposition, a precondition, or an explicit `option` or relation defined in ZFC.
 
-Lambda terms use `lambda x : A { E }`. They elaborate to a ZFC function with domain $A$ and rule $x \mapsto E$. The binder is a fresh local variable, `A` must be a set, and every `E[x]` result must have the declared codomain.
+Lambda terms use `lambda x : A { E }` or `lambda x : A. E`. They elaborate to a ZFC function with domain $A$ and rule $x \mapsto E$. The binder is a fresh local variable, `A` must be a set, and every `E[x]` result must have the declared codomain.
 
 Set comprehensions use `{ x : A | P[x] }`. They elaborate to ZFC separation:
 
@@ -715,24 +560,18 @@ Modules are hermetic: source identity and a locked dependency set determine expo
 ### Structure declaration
 
 ```text
-define name[parameters] : Structure[operation] { requirement* }
+define instance : Structure[introduced_operations] { requirement* }
 ```
 
-elaborates to a predicate:
+introduces its operation parameters for the declaration body and describes a predicate whose requirements are the stated conjunction. `as label` names a requirement, making `instance.label` available for a verified instance.
 
-```text
-name(parameters, operation, instance) <=> conjunction(requirement*)
-```
-
-Each requirement is included in the predicate. `as label` splits the requirement into a named conjunct, making `instance.label` available.
-
-A named structure is not a proposition by itself. `S : Group[*]` means `S` satisfies the elaborated Group predicate with operation `*`, without introducing notation. `S : Group[infixl 50 *]` supplies the same operation and makes `*` available with that fixity in the containing scope.
+A named structure is not a proposition by itself. An application such as `S : Group[(*)]` uses an existing operator value; it does not introduce `*` or declare its fixity.
 
 ### Bundled and unbundled forms
 
-* `suppose G : Group[infixl 50 +]` binds `+` with its local fixity and unfolds the requirements.
+* `let infixl 50 +;` followed by `suppose G : Group[(+)];` introduces `+` first, then asserts the unbundled structure requirements for that operator.
 * `suppose G : Group` bundles the operation and fields in `G`; its operation is referenced as `G.(*)`.
-* `let infixl 50 * = G.(*);` is a checked local alias for a bundled operation.
+* `let infixl 50 * with (*) = G.(*);` is a checked local alias for a bundled operation.
 
 ### Named axioms
 
@@ -785,7 +624,7 @@ It includes:
 
 Constructive separation is not assumed. `not P` means `P => false`.
 
-The witness `let x : A by E` is classical in the sense that it may eliminate an existential according to the kernel elimination rule. It may not export facts that depend on the witness outside the witness scope.
+The witness `let x with x : A;` eliminates an established existential according to the kernel elimination rule, whether the evidence is cited with `by` or obtained from the active context. It may not export facts that depend on the witness outside the witness scope.
 
 ## 14. Proof Checking
 
@@ -810,7 +649,7 @@ suppose not P {
 
 ## 15. Local Definitions and Helper Lemmas
 
-Local symbols are introduced with `let`. Local names, witnesses, equalities, and operator aliases are scoped to the current block. Operator fixities are inherited by nested statement blocks and disappear when their declaring block ends; a nested block may shadow an inherited fixity without changing the parent.
+Local symbols are introduced with `let` or `let!`. Local names, witnesses, equalities, and operator aliases are scoped to the current block. Operator fixities are inherited by nested statement blocks and disappear when their declaring block ends; a nested block may shadow an inherited fixity without changing the parent.
 
 A helper theorem is declared normally as `lemma`:
 
@@ -825,11 +664,10 @@ lemma helper_name {
 
 Lemma declarations have the same proof requirements and kernel semantics as theorem declarations. The language does not add a separate tactic or helper-proof mechanism.
 
-Unique-element selection uses `the` or `exists!`.
+Unique-element selection uses `let!` and `exists!`.
 
 * `exists!` is a proposition that may be assumed or proved.
-* `the x : A { P } by E` introduces the checked definite witness.
-* `let x = the y : A { P } by E` binds the definite witness to a local alias.
+* `let! x : A with P[x] by E;` introduces the checked definite witness.
 
 ## 16. Diagnostics
 

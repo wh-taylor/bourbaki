@@ -25,41 +25,21 @@ The core propositions are:
 * Conjunction: `P and Q`
 * Disjunction: `P or Q`
 * Negation: `not P`
-* Universal quantification: `forall x : A { P }`
-* Existential quantification: `exists x : A { P }`
-* Unique existential quantification: `exists! x : A { P }`
+* Universal quantification: `forall x { P }`
+* Existential quantification: `exists x { P }`
+* Unique existential quantification: `exists! x { P }`
 
-The typed quantifiers are syntactic sugar:
-
-* `forall x : A { P }` desugars to `forall x { x : A => P }`.
-* `exists x : A { P }` desugars to `exists x { x : A and P }`.
-* Bare `exists x : A` desugars to `exists x { x : A }`.
-* `exists! x : A { P }` desugars to
-  `exists x : A { P[x] and forall y : A { P[y] => y = x } }`.
-
-For binding lists, elaboration is left-to-right and nested:
+Quantifiers introduce untyped names. Membership restrictions are propositions, for example `forall x { x : A => P[x] }` and `exists x { x : A and P[x] }`. Multiple names in universal and existential quantifiers are nested left-to-right:
 
 ```text
-forall x : A, y : B { P }
-  -> forall x { x : A => forall y { y : B => P } }
-
-exists x : A, y : B { P }
-  -> exists x { x : A and exists y { y : B and P } }
-
-exists! x : A, y : B { P }
-  -> exists x : A {
-       exists y : B {
-         P[x,y] and
-         forall x2 : A {
-           forall y2 : B {
-             P[x2,y2] => x = x2 and y = y2
-           }
-         }
-       }
-     }
+forall x, y { P } -> forall x { forall y { P } }
+exists x, y { P } -> exists x { exists y { P } }
+exists! x, y { P[x,y] } ->
+  exists x, y { P[x,y] and
+    forall x2, y2 { P[x2,y2] => x = x2 and y = y2 } }
 ```
 
-Grouped `suppose P, Q : Prop;` elaborates to two flat suppositions. `let x, y : A;` elaborates to two separate fresh local introductions.
+`let x;` introduces a fresh local name with implicit condition `true` and requires evidence of `exists x { true }`. `let x, y with P[x,y];` introduces a pair satisfying one joint proposition, not two independent assumptions.
 
 The following are constants of the core:
 
@@ -102,56 +82,56 @@ The first-milestone formulas use these precise forms:
 
 ```text
 extensionality:
-  forall A : Set { forall B : Set {
-    (forall x : Set { x : A <=> x : B }) => A = B
+  forall A { A : Set => forall B { B : Set =>
+    (forall x { x : Set => (x : A <=> x : B) }) => A = B
   } }
 
 pairing:
-  forall a : Set { forall b : Set {
-    exists C : Set { forall x : Set { x : C <=> (x = a or x = b) } }
+  forall a { a : Set => forall b { b : Set =>
+    exists C { C : Set and forall x { x : Set => (x : C <=> (x = a or x = b)) } }
   } }
 
 union:
-  forall F : Set { exists U : Set {
-    forall x : Set { x : U <=> exists A : Set { A : F and x : A } }
+  forall F { F : Set => exists U { U : Set and
+    forall x { x : Set => (x : U <=> exists A { A : Set and A : F and x : A }) }
   } }
 
 power_set:
-  forall A : Set { exists P : Set {
-    forall B : Set { B : P <=> forall x : Set { x : B => x : A } }
+  forall A { A : Set => exists P { P : Set and
+    forall B { B : Set => (B : P <=> forall x { x : Set => (x : B => x : A) }) }
   } }
 
 separation:
-  forall A : Set { exists B : Set {
-    forall x : Set { x : B <=> (x : A and P[x]) }
+  forall A { A : Set => exists B { B : Set and
+    forall x { x : Set => (x : B <=> (x : A and P[x])) }
   } }
 
 replacement:
-  forall A : Set {
-    (forall x : Set { x : A =>
-      exists! y : Set { R[x,y] } }) =>
-    exists I : Set { forall y : Set {
-      y : I <=> exists x : Set { x : A and R[x, y] }
+  forall A { A : Set =>
+    (forall x { x : Set => (x : A =>
+      exists! y { y : Set and R[x,y] }) }) =>
+    exists I { I : Set and forall y { y : Set =>
+      (y : I <=> exists x { x : Set and x : A and R[x, y] })
     } }
   }
 
 infinity:
-  exists I : Set { empty : I and
-    forall x : Set { x : I => succ[x] : I } }
+  exists I { I : Set and empty : I and
+    forall x { x : Set => (x : I => succ[x] : I) } }
 
 foundation:
-  forall A : Set {
-    A != empty => exists x : Set {
-      x : A and forall y : Set { y : A => not y : x }
+  forall A { A : Set =>
+    A != empty => exists x { x : Set and
+      x : A and forall y { y : Set => (y : A => not y : x) }
     }
   }
 
 choice:
-  forall F : Set {
-    (forall A : Set { A : F => A != empty }) =>
-    exists c : Set {
+  forall F { F : Set =>
+    (forall A { A : Set => (A : F => A != empty) }) =>
+    exists c { c : Set and
       c : (F -> union[F]) and
-      forall A : Set { A : F => c[A] : A }
+      forall A { A : Set => (A : F => c[A] : A) }
     }
   }
 ```
@@ -178,7 +158,7 @@ The separation schema is instantiated once per proposition $P$. Alpha-equivalent
 The replacement schema requires $R[x,y]$ to be functional for all $x$ in the source set:
 
 ```text
-forall x : Set { forall y1 : Set { forall y2 : Set {
+forall x { x : Set => forall y1 { y1 : Set => forall y2 { y2 : Set =>
   (x : A and R[x,y1] and R[x,y2]) => y1 = y2
 } } }
 ```
@@ -188,6 +168,7 @@ The first implementation uses a fixed ZFC foundation hash. Changing these formul
 ## Natural-Deduction Rules
 
 The proof checker accepts a `then` statement only when the statement is derivable from $\Gamma$.
+The typed quantifier notation in the mathematical rules below abbreviates explicit membership premises; it is not surface syntax.
 
 * **Implication introduction:** From $\Gamma, P \vdash Q$, infer $\Gamma \vdash P => Q$.
 * **Implication elimination:** From $\Gamma \vdash P => Q$ and $\Gamma \vdash P$, infer $\Gamma \vdash Q$.
@@ -214,7 +195,7 @@ An explicit `sorry;` is a trust boundary, not a kernel inference rule. The check
 
 ## Citations
 
-`then Q by H` checks $Q$ against $\Gamma$. If $H$ is present, it resolves exactly one named fact or theorem. $H$ may justify an exact fact, an implication elimination, or a definitionally normalized form. It does not search for a proof.
+`then Q by H` checks $Q$ against $\Gamma$. The optional `by` clause resolves one or more qualified named facts or theorems. A source may justify an exact fact, an implication elimination, or a definitionally normalized form. It does not search for a proof.
 
 Named conclusions become facts in $\Gamma$. They are available to later `then` statements, just as named hypotheses are.
 
@@ -222,56 +203,37 @@ Named conclusions become facts in $\Gamma$. They are available to later `then` s
 
 Bound variables are alpha-equivalent. An elaborator must rename variables to avoid capture and must reject shadowing that cannot be resolved unambiguously.
 
+`fix x;` introduces a fresh arbitrary name with implicit condition `true`. `let x;` introduces a witness with implicit condition `true` and requires its existence. Uses of these names remain subject to the applicable freshness and scope restrictions.
+
 A witness introduced by:
 
 ```brk
-let x : A with P[x] by E;
-```
-
-desugars to:
-
-```brk
-let x with x : A and P[x] by E;
+let x with P[x] by E;
 ```
 
 must satisfy all of the following:
 
-* `E` proves `exists x : A { P[x] }`;
-* $x$ is fresh in $\Gamma$, $P[x]$, $Q$, and the remaining scope;
+* `E` proves `exists x { P[x] }`;
+* $x$ is fresh for the surrounding context and conclusion, and its occurrences in $P[x]$ are bound as the witness property;
 * $P[x]$ is added as a hypothesis;
 * the original existential fact remains available;
 * no conclusions that depend on $x$ escape the scope of the witness.
 
-The witness form `let x : A by E` is shorthand for a bare existential proof `exists x : A { true }`. `let x : A` introduces an arbitrary fresh element for universal reasoning only; it never eliminates an existential.
+`let x with x : A;` requires a derivation of `exists x { x : A }`. When present, `by E` restricts the justification; otherwise the active context may provide it. Freshness is a naming condition, not evidence that the proposition holds. Universal introduction instead uses a fresh hypothetical element and discharges its membership assumption, without proving that `A` is nonempty.
 
 ## Unique Witnesses and Definite Descriptions
 
-`exists! x : A { P }` is not a primitive proposition. It is the conjunction of existence and uniqueness:
+`exists! x { P[x] }` is not a primitive proposition. After name resolution, it expands to the conjunction of existence and uniqueness with a fresh binder:
 
 ```text
-exists x : A { P[x] and forall y : A { P[y] => y = x } }
+exists x { P[x] and forall y { P[y] => y = x } }
 ```
 
-`the x : A { P } by E` introduces a definite witness only when $E$ proves `exists! x : A { P }`. It elaborates to unique-existential elimination: $x$ is fresh, $x : A$ and $P[x]$ are in the context, and uniqueness is available for all later derivations in the scope.
-
-The checked form:
-
-```brk
-let result = the x : A { P[x] } by E;
-```
-
-elaborates to:
-
-```brk
-let x : A with P[x] by E;
-let result = x;
-```
-
-`result` receives the unique witness, and `the` may not introduce an arbitrary element or a definite description without a uniqueness proof. No conclusion depending on the witness may escape the scope containing `the`.
+`let! x with P[x] by E;` introduces a definite witness only when $E$ proves `exists! x { P[x] }`. It elaborates to unique-existential elimination: $x$ is fresh, $P[x]$ is in the context, and uniqueness is available for later derivations. The `by` citation is optional if the active context supplies the evidence. Multiple names require a unique tuple satisfying the joint proposition. With no condition, `let! x;` requires unique existence for `true`. No conclusion depending on a witness may escape its scope.
 
 ## Transparent Definitions
 
-`name := term` elaborates to an equality between `name` and `term` in the definitional environment. A parameterized definition must bind every parameter explicitly.
+`define name = term;` elaborates to an equality between `name` and `term` in the definitional environment. A parameterized definition must bind every parameter explicitly.
 
 The checker must verify:
 

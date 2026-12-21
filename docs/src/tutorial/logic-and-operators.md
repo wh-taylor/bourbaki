@@ -91,16 +91,32 @@ then P <=> Q;
 
 ## Custom Infix Operators
 
-Custom fixities are local to a declaration or proof block. Declare them with `let`, or attach them to an operator argument in a type such as `Group[infixl 50 *]`. They never change notation globally:
+Custom fixities are local to a declaration or proof block. Declare them with `let`, `fix`, or a structure declaration parameter such as `define G : Group[infixl 50 *] { ... }`. They never change notation globally:
+
+```brk
+let infixl 50 + with P[(+)];
+let infixl 50 - with P[(-)];
+let infixr 40 ^ with P[(^)];
+let infix 60 ~~ with P[(~~)];
+```
+
+The fixity in `define G : Group[infixl 50 *] { ... }` is available in the declaration body. A structure application takes an operator value instead of introducing a fixity:
 
 ```brk
 let infixl 50 +;
-let infixl 50 -;
-let infixr 40 ^;
-let infix 60 ~~;
+suppose G : Group[(+)];
 ```
 
-The fixity in `Group[infixl 50 *]` is available in the declaration body; the fixity in a `suppose G : Group[infixl 50 +];` binding is available after that statement. An unannotated argument such as `Group[*]` supplies the operation without introducing notation.
+An unannotated introduced operator defaults to non-associative infix at precedence 50.
+
+Word operators use backticks in declarations and uses:
+
+```brk
+let infix 50 `subset` with P[(`subset`)];
+then A `subset` B;
+```
+
+Without backticks, `subset` is an ordinary identifier.
 
 * `infixl` parses repeated uses from the left.
 * `infixr` parses repeated uses from the right.
@@ -121,8 +137,8 @@ a ^ b ^ c -> a ^ (b ^ c)
 Precedence ranges from `1` through `199`. Larger numbers bind more tightly. Levels 200 and above belong to fixed Bourbaki syntax:
 
 ```brk
-let infixl 50 +;
-let infixl 60 *;
+let infixl 50 + with P[(+)];
+let infixl 60 * with P[(*)];
 ```
 
 Then `a + b * c` parses with `*` before `+`.
@@ -134,7 +150,7 @@ Using a custom operator before declaring its fixity in the current or an enclosi
 Declare prefix notation separately:
 
 ```brk
-let prefix 70 !;
+let prefix 70 ! with P[(!)];
 ```
 
 It supports expressions such as `!P`.
@@ -144,7 +160,7 @@ It supports expressions such as `!P`.
 Declare postfix notation with:
 
 ```brk
-let postfix 80 ?;
+let postfix 80 ? with P[(?)];
 ```
 
 It supports expressions such as `a?`. The resulting term or proposition must still be well-formed.
@@ -154,14 +170,14 @@ It supports expressions such as `a?`. The resulting term or proposition must sti
 Give an existing operation local infix notation:
 
 ```brk
-let infixl 50 * = G.(*);
+let infixl 50 * with (*) = G.(*);
 ```
 
-The alias belongs to the current scope. It does not define a new operation or add a proof fact.
+The alias belongs to the current scope. Its equality must be justified like any other `let` proposition.
 
 ## Operator Scope
 
-Operator declarations affect parsing from their declaration onward in the current block. Nested blocks inherit enclosing fixities; a nested declaration can shadow one, and that shadow disappears when the nested block ends. A fixity is not exported from its block or imported with a module, so code must declare the notation it uses locally, either with `let` or through a fixity-annotated operator argument.
+Operator declarations affect parsing from their declaration onward in the current block. Nested blocks inherit enclosing fixities; a nested declaration can shadow one, and that shadow disappears when the nested block ends. A fixity is not exported from its block or imported with a module, so code must declare the notation it uses locally, for example with `let` or a structure declaration parameter.
 
 Operators and ordinary names use separate namespaces. Declaring notation does not add a ZFC constant or theorem.
 

@@ -91,6 +91,8 @@ The parser should use:
 * separate parsers for propositions and terms;
 * local operator tables populated during parsing;
 * backtracking only for disambiguation that is explicitly bounded;
+* bounded parse and expression-tree depth, with a nesting-limit diagnostic;
+* a single shared right-hand side for multi-symbol infix conditions;
 * no automatic proof inference.
 
 ### Operator Syntax
@@ -98,16 +100,20 @@ The parser should use:
 Implement:
 
 ```brk
-let infixl 50 *;
-let infixr 50 ^;
-let infix 50 ~~;
-let prefix 70 !;
-let postfix 80 ?;
+let infixl 50 * with P[(*)];
+let infixr 50 ^ with P[(^)];
+let infix 50 ~~ with P[(~~)];
+let prefix 70 ! with P[(!)];
+let postfix 80 ? with P[(?)];
 ```
 
 Use `infixl` for left-associative operators, `infixr` for right-associative operators, and `infix` for non-associative operators.
 
-Fixities are local to statement blocks. They may be introduced by a `let` statement or by a fixity-annotated operator argument in a type such as `Group[infixl 50 *]`, including a definition parameter type such as `G : Group[infixl 50 *]`. A declaration's result or parameter type annotation makes the fixity available in its body; a local statement makes it available after that statement. Nested statement blocks inherit enclosing fixities; a nested declaration may shadow one without changing the enclosing scope. Fixities do not escape their block or come from module imports. A custom operator used without an active fixity is an error. When a declaration omits precedence, it defaults to 50.
+Fixities are local to declarations and statement blocks. Structure declaration parameters such as `define G : Group[infixl 50 *] { ... }` introduce fixities for the body; `fix`, `let`, `let!`, and quantifiers can also introduce operators. A structure application such as `Group[(*)]` uses an existing operator value and introduces no fixity. A spelling may have both a prefix and an infix or postfix form, but not infix and postfix in the same scope. Nested scopes may shadow the prefix and infix/postfix forms independently. Fixities do not escape their declaration or block or come from module imports. A custom operator used without an active fixity is an error. An unannotated introduced operator defaults to non-associative infix at precedence 50; an annotation without precedence defaults to 50.
+
+The built-in operators `=`, `!=`, `:`, `!:`, and `->` have fixed meanings and fixities and cannot be introduced or rebound. Comparisons use non-associative precedence 20; `->` uses right-associative precedence 30. They remain available as operator values.
+
+Operator values can select a form explicitly, as in `(prefix -)` or `(infix -)`. Name resolution must reject an unannotated value such as `(-)` if it remains ambiguous; the parser retains it unresolved.
 
 ### Acceptance Criteria
 
@@ -116,7 +122,8 @@ Fixities are local to statement blocks. They may be introduced by a `let` statem
 * precedence trees match the fixed and declared precedence rules;
 * using a custom operator before its fixity declaration is rejected;
 * exact reserved operator spellings cannot receive fixity declarations, while other runs such as `==` can;
-* operator-argument fixities are active in the associated declaration body;
+* built-in operator spellings cannot be rebound, including in nested scopes or quantifiers;
+* structure declaration parameter fixities are active in the declaration body, while applications do not introduce fixities;
 * nested blocks inherit fixities, support local shadowing, and do not leak shadowed fixities;
 * bracket application accepts any `atom_term` as its function and cannot be parsed as multiplication;
 * the parser preserves source spans.
@@ -145,7 +152,8 @@ Resolve external modules as follows:
 
 * every declaration is importable;
 * duplicate definitions are rejected;
-* forward references are rejected;
+* except in corollaries, acyclic forward declaration and proof references are resolved after declaration collection; cyclic dependencies are rejected;
+* corollary signatures and proofs cite only previously declared results;
 * module cycles are rejected;
 * operator and term namespace collisions are reported separately;
 * witness variables cannot escape lexical scopes.
@@ -171,21 +179,21 @@ The core should contain:
 
 ### Elaboration
 
-Typed quantifiers lower as follows:
+Membership restrictions are explicit propositions:
 
 ```text
-forall x : A { P } -> forall x { x : A => P }
-exists x : A { P } -> exists x { x : A and P }
-exists! x : A { P } -> exists x : A { P and forall y : A { P[y] => y = x } }
+forall x { x : A => P[x] }
+exists x { x : A and P[x] }
+exists! x { x : A and P[x] }
 ```
 
-Typed `let` forms lower to the canonical `let x with P` form.
+`let x;` introduces a fresh local name with implicit condition `true`, requiring a derivation of `exists x { true }`. `let x with P[x];` introduces a witness only after the corresponding existential is established.
 
 ### Acceptance Criteria
 
 * alpha-equivalent terms compare equal;
 * capture is prevented;
-* typed quantifiers and `let` use the same canonical propositions;
+* quantifiers and `let` preserve their explicit propositions;
 * transparent definitions unfold only in permitted contexts;
 * ZFC facts remain separate from ordinary definitions.
 
@@ -248,11 +256,11 @@ Check that the proposition follows from $\Gamma$. An optional `by H` restricts u
 
 ### `let`
 
-Implement arbitrary variables, equality aliases, typed witnesses, existential witnesses, and operator aliases.
+Introduce fresh local names with the asserted condition, or `true` if none is supplied. Witnesses require a derivation of the corresponding existential, optionally restricted by `by`; enforce existential-elimination scope restrictions. Equality and operator aliases are expressed in the proposition.
 
-### `the`
+### `let!`
 
-Require `exists!` proof evidence `E`, introduce a fresh scoped witness, add membership and predicate facts, and reject conclusions that mention the witness outside the block.
+Require a derivation of unique existence, optionally restricted by `by E`, introduce fresh scoped witnesses, add the joint condition, and reject conclusions that mention the witnesses outside the block. When no condition is supplied, the condition is `true` and unique existence for that condition is still required.
 
 ### `sorry`
 
@@ -397,7 +405,7 @@ Test complete `.brk` files for:
 * subset transitivity;
 * existential witness extraction;
 * unique existence;
-* `the`;
+* `let!`;
 * `sorry`;
 * module imports;
 * dotted-module imports and aliases;
@@ -509,7 +517,7 @@ The first two corpus proof objects have this normalized shape:
       "id": "reflexivity-witness",
       "kind": "exists_intro",
       "inputs": [],
-      "conclusion": "exists x : A { x = x }",
+      "conclusion": "exists x { x : A and x = x }",
       "payload": {
         "witness": "a",
         "witness_type": "A",
@@ -547,7 +555,7 @@ Exit when natural-deduction and ZFC proof objects can be checked independently.
 
 ### Stage 5: Proof elaboration
 
-Exit when `suppose`, `let`, `then`, `the`, and `sorry` lower correctly.
+Exit when `suppose`, `let`, `let!`, `then`, and `sorry` lower correctly.
 
 ### Stage 6: Cache
 

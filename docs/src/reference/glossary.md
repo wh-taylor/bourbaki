@@ -26,7 +26,7 @@ An explicit placeholder trust node in an unfinished proof.
 
 ## Transparent Definition
 
-A `:=` definition that adds definitional equality and unfolds to an existing expression.
+A definition that adds definitional equality and unfolds to an existing expression.
 
 ## Specification
 
@@ -50,7 +50,7 @@ A local name extracted from an existential fact.
 
 ## Definite Witness
 
-A name introduced by `the` only when an `exists!` proof is available.
+A name introduced by `let!` only when an `exists!` proof is available. Without an explicit condition, the required condition is `true`.
 
 ## Structure
 

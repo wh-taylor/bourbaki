@@ -6,10 +6,10 @@ These examples use only propositions, sets, equality, quantifiers, scoped suppos
 
 ```brk
 theorem imp_contraction {
-    suppose P, Q : Prop;
+    suppose P : Prop and Q : Prop;
     then (P => (P => Q)) => (P => Q);
 } proof {
-    suppose P, Q : Prop;
+    suppose P : Prop and Q : Prop;
     suppose P => (P => Q) {
         suppose P {
             then P => Q;
@@ -30,22 +30,22 @@ theorem subset_transitivity {
     suppose A : Set;
     suppose B : Set;
     suppose C : Set;
-    suppose forall x : Set { x : A => x : B };
-    suppose forall x : Set { x : B => x : C };
-    then forall x : Set { x : A => x : C };
+    suppose forall x { x : Set => (x : A => x : B) };
+    suppose forall x { x : Set => (x : B => x : C) };
+    then forall x { x : Set => (x : A => x : C) };
 } proof {
     suppose A : Set;
     suppose B : Set;
     suppose C : Set;
-    suppose forall x : Set { x : A => x : B } as h1;
-    suppose forall x : Set { x : B => x : C } as h2;
-    let x : Set;
+    suppose forall x { x : Set => (x : A => x : B) } as h1;
+    suppose forall x { x : Set => (x : B => x : C) } as h2;
+    suppose x : Set;
     suppose x : A {
         then x : B by h1;
         then x : C by h2;
     }
     then x : A => x : C;
-    then forall x : Set { x : A => x : C };
+    then forall x { x : Set => (x : A => x : C) };
 }
 ```
 
@@ -56,14 +56,14 @@ This demonstrates universal introduction and implication scope.
 ```brk
 theorem nonempty_reflexive_member {
     suppose A : Set;
-    suppose exists x : A;
-    then exists x : A { x = x };
+    suppose exists x { x : A };
+    then exists x { x : A and x = x };
 } proof {
     suppose A : Set;
-    suppose exists x : A as nonempty;
-    let a : A by nonempty;
+    suppose exists x { x : A } as nonempty;
+    let a with a : A by nonempty;
     then a = a;
-    then exists x : A { x = x };
+    then exists x { x : A and x = x };
 }
 ```
 

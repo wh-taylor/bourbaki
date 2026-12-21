@@ -27,7 +27,7 @@ A hypothesis remains in scope until the block containing it closes. A theorem si
 Use `as` to give a fact a citation name:
 
 ```brk
-suppose forall x : Set { x : A => x : B } as subset_AB;
+suppose forall x { x : Set => (x : A => x : B) } as subset_AB;
 ```
 
 Use `by` to cite the fact in a later step:
@@ -84,11 +84,10 @@ then Q by H;
 
 restricts the justification to `H` and its dependencies.
 
-`as` and `by` can appear in either order:
+When both are present, `as` comes before `by`:
 
 ```brk
 then Q as q_step by H;
-then Q by H as q_step;
 ```
 
 ## Lemmas and Corollaries
@@ -97,27 +96,27 @@ Use `lemma` for a named helper theorem:
 
 ```brk
 lemma subset_remainder {
-    suppose A, B, C : Set;
-    suppose forall x : Set { x : A => x : B };
-    suppose forall x : Set { x : B => x : C };
-    then forall x : Set { x : A => x : C };
+    suppose A : Set and B : Set and C : Set;
+    suppose forall x { x : Set => (x : A => x : B) };
+    suppose forall x { x : Set => (x : B => x : C) };
+    then forall x { x : Set => (x : A => x : C) };
 } proof {
-    suppose A, B, C : Set;
-    suppose forall x : Set { x : A => x : B } as h1;
-    suppose forall x : Set { x : B => x : C } as h2;
-    let x : Set;
+    suppose A : Set and B : Set and C : Set;
+    suppose forall x { x : Set => (x : A => x : B) } as h1;
+    suppose forall x { x : Set => (x : B => x : C) } as h2;
+    suppose x : Set;
     suppose x : A {
         then x : B by h1;
         then x : C by h2;
     }
     then x : A => x : C;
-    then forall x : Set { x : A => x : C };
+    then forall x { x : Set => (x : A => x : C) };
 }
 ```
 
 A lemma has the same signature-and-proof structure as a theorem. Once proved, it becomes a fact that later proofs can cite.
 
-`corollary` has the same proof semantics. It communicates that a result follows closely from nearby theorems.
+`corollary` has the same proof semantics, but its signature and proof may cite only previously declared results. It communicates that a result follows closely from nearby theorems.
 
 ## Unfinished Proofs
 

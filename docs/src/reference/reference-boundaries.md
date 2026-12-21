@@ -12,7 +12,7 @@ Formatting, build tools, documentation generation, caches, and editors remain ou
 
 ## First-Milestone Features
 
-The initial implementation covers parsing, name and dotted-module resolution, core propositions, ZFC terms, hygienic proof objects, `suppose`, `let`, `then`, `the`, `sorry`, axioms, transparent definitions, diagnostics, JSON verification cache, CLI, and language server.
+The initial implementation covers parsing, name and dotted-module resolution, core propositions, ZFC terms, hygienic proof objects, `suppose`, `fix`, `let`, `let!`, `then`, `sorry`, axioms, transparent definitions, diagnostics, JSON verification cache, CLI, and language server.
 
 ## Post-Milestone Features
 

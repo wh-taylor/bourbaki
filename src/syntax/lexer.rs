@@ -10,7 +10,9 @@ pub struct LexError {
 pub enum LexErrorKind {
     UnexpectedCharacter(char),
     InvalidEscape(char),
+    InvalidQuotedOperator,
     SourceTooLarge,
+    UnterminatedQuotedOperator,
     UnterminatedString,
 }
 
@@ -26,7 +28,7 @@ pub struct Lexer {
 
 impl Lexer {
     pub fn new(source: &str, file_id: FileID) -> Result<Self, LexError> {
-        if source.chars().count() > MAX_SOURCE_CHARS {
+        if source.len() > MAX_SOURCE_CHARS && source.chars().count() > MAX_SOURCE_CHARS {
             return Err(LexError {
                 position: TokenPosition {
                     file_id,
@@ -83,30 +85,35 @@ impl Lexer {
             return Ok(self.token(TokenKind::Eof, start_index, start_column, start_line, 0));
         };
 
-        if self.starts_with("exists!") {
-            for _ in 0..7 {
+        let bang_keyword = if self.starts_with("exists!") {
+            Some(("exists!", TokenKind::ExistsBang))
+        } else if self.starts_with("let!") {
+            Some(("let!", TokenKind::LetBang))
+        } else {
+            None
+        };
+        if let Some((spelling, kind)) = bang_keyword {
+            for _ in spelling.chars() {
                 self.advance();
             }
             let length = self.index - start_index;
-            return Ok(self.token(
-                TokenKind::ExistsBang,
-                start_index,
-                start_column,
-                start_line,
-                length,
-            ));
+            return Ok(self.token(kind, start_index, start_column, start_line, length));
         }
 
         if ch == '"' {
             return self.lex_string();
         }
 
+        if ch == '`' {
+            return self.lex_quoted_operator();
+        }
+
         if ch.is_alphabetic() || ch == '_' {
-            return self.lex_identifier();
+            return Ok(self.lex_identifier());
         }
 
         if ch.is_ascii_digit() {
-            return self.lex_number();
+            return Ok(self.lex_number());
         }
 
         let delimiter = match ch {
@@ -128,7 +135,7 @@ impl Lexer {
         }
 
         if is_operator_char(ch) {
-            return self.lex_operator();
+            return Ok(self.lex_operator());
         }
 
         let error = LexError {
@@ -139,14 +146,14 @@ impl Lexer {
         Err(error)
     }
 
-    fn lex_identifier(&mut self) -> Result<Token, LexError> {
+    fn lex_identifier(&mut self) -> Token {
         let start_index = self.index;
         let start_column = self.column;
         let start_line = self.line;
         let mut value = String::new();
 
         while let Some(ch) = self.peek(0) {
-            if ch.is_alphabetic() || ch.is_alphanumeric() || ch == '_' || ch == '\'' {
+            if ch.is_alphanumeric() || ch == '_' || ch == '\'' {
                 value.push(ch);
                 self.advance();
             } else {
@@ -154,7 +161,7 @@ impl Lexer {
             }
         }
 
-        let length = value.chars().count() as u32;
+        let length = self.index - start_index;
         let kind = match value.as_str() {
             "use" => TokenKind::Use,
             "infix" => TokenKind::Infix,
@@ -169,6 +176,7 @@ impl Lexer {
             "corollary" => TokenKind::Corollary,
             "proof" => TokenKind::Proof,
             "suppose" => TokenKind::Suppose,
+            "fix" => TokenKind::Fix,
             "let" => TokenKind::Let,
             "then" => TokenKind::Then,
             "the" => TokenKind::The,
@@ -198,10 +206,10 @@ impl Lexer {
             _ => TokenKind::Identifier(value),
         };
 
-        Ok(self.token(kind, start_index, start_column, start_line, length))
+        self.token(kind, start_index, start_column, start_line, length)
     }
 
-    fn lex_number(&mut self) -> Result<Token, LexError> {
+    fn lex_number(&mut self) -> Token {
         let start_index = self.index;
         let start_column = self.column;
         let start_line = self.line;
@@ -230,14 +238,14 @@ impl Lexer {
             }
         }
 
-        let length = value.chars().count() as u32;
-        Ok(self.token(
+        let length = self.index - start_index;
+        self.token(
             TokenKind::Number(value),
             start_index,
             start_column,
             start_line,
             length,
-        ))
+        )
     }
 
     fn lex_string(&mut self) -> Result<Token, LexError> {
@@ -339,7 +347,7 @@ impl Lexer {
         })
     }
 
-    fn lex_operator(&mut self) -> Result<Token, LexError> {
+    fn lex_operator(&mut self) -> Token {
         let start_index = self.index;
         let start_column = self.column;
         let start_line = self.line;
@@ -357,20 +365,66 @@ impl Lexer {
             }
         }
 
-        let length = value.chars().count() as u32;
+        let length = self.index - start_index;
         let kind = match value.as_str() {
             ":" => TokenKind::Colon,
-            "!:" => TokenKind::NotColon,
             ":=" => TokenKind::ColonEq,
-            "=" => TokenKind::Eq,
-            "!=" => TokenKind::NotEq,
-            "->" => TokenKind::Arrow,
             "=>" => TokenKind::FatArrow,
-            "::" => TokenKind::DoubleColon,
             "<=>" => TokenKind::DoubleArrow,
+            "|" => TokenKind::Pipe,
             _ => TokenKind::Operator(value),
         };
-        Ok(self.token(kind, start_index, start_column, start_line, length))
+        self.token(kind, start_index, start_column, start_line, length)
+    }
+
+    fn lex_quoted_operator(&mut self) -> Result<Token, LexError> {
+        let start_index = self.index;
+        let start_column = self.column;
+        let start_line = self.line;
+        self.advance();
+
+        let identifier = if self
+            .peek(0)
+            .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+        {
+            match self.lex_identifier().content {
+                TokenKind::Identifier(name) => Some(name),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let complete_identifier = self.peek(0) == Some('`');
+        while self.peek(0).is_some_and(|ch| ch != '`') {
+            self.advance();
+        }
+        if self.peek(0).is_none() {
+            return Err(LexError {
+                position: self.make_position(
+                    start_index,
+                    start_column,
+                    start_line,
+                    self.index - start_index,
+                ),
+                kind: LexErrorKind::UnterminatedQuotedOperator,
+            });
+        }
+        self.advance();
+        let length = self.index - start_index;
+        match (identifier, complete_identifier) {
+            (Some(name), true) => Ok(self.token(
+                TokenKind::Operator(name),
+                start_index,
+                start_column,
+                start_line,
+                length,
+            )),
+            _ => Err(LexError {
+                position: self.make_position(start_index, start_column, start_line, length),
+                kind: LexErrorKind::InvalidQuotedOperator,
+            }),
+        }
     }
 
     fn skip_ignored(&mut self) {
@@ -406,12 +460,9 @@ impl Lexer {
             self.index += 1;
             if self.peek(0) == Some('\n') {
                 self.index += 1;
-                self.line += 1;
-                self.column = 1;
-            } else {
-                self.line += 1;
-                self.column = 1;
             }
+            self.line += 1;
+            self.column = 1;
             return;
         }
 
@@ -518,6 +569,28 @@ mod tests {
     }
 
     #[test]
+    fn lexes_new_introduction_keywords_and_reserved_pipe() {
+        assert_eq!(
+            kinds("fix x; let! x; let !; | || |="),
+            vec![
+                TokenKind::Fix,
+                TokenKind::Identifier("x".to_owned()),
+                TokenKind::Semi,
+                TokenKind::LetBang,
+                TokenKind::Identifier("x".to_owned()),
+                TokenKind::Semi,
+                TokenKind::Let,
+                TokenKind::Operator("!".to_owned()),
+                TokenKind::Semi,
+                TokenKind::Pipe,
+                TokenKind::Operator("||".to_owned()),
+                TokenKind::Operator("|=".to_owned()),
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
     fn lexes_keywords_and_identifiers() {
         assert_eq!(
             kinds("theorem identity suppose P : Prop;"),
@@ -545,7 +618,7 @@ mod tests {
                 TokenKind::Identifier("A".to_string()),
                 TokenKind::LBrace,
                 TokenKind::Identifier("x".to_string()),
-                TokenKind::Eq,
+                TokenKind::Operator("=".to_owned()),
                 TokenKind::Identifier("x".to_string()),
                 TokenKind::RBrace,
                 TokenKind::Eof,
@@ -559,12 +632,12 @@ mod tests {
             kinds(":= != -> => <=> :: !:"),
             vec![
                 TokenKind::ColonEq,
-                TokenKind::NotEq,
-                TokenKind::Arrow,
+                TokenKind::Operator("!=".to_owned()),
+                TokenKind::Operator("->".to_owned()),
                 TokenKind::FatArrow,
                 TokenKind::DoubleArrow,
-                TokenKind::DoubleColon,
-                TokenKind::NotColon,
+                TokenKind::Operator("::".to_owned()),
+                TokenKind::Operator("!:".to_owned()),
                 TokenKind::Eof,
             ]
         );
@@ -584,6 +657,49 @@ mod tests {
                 TokenKind::Identifier("b".to_string()),
                 TokenKind::Eof,
             ]
+        );
+    }
+
+    #[test]
+    fn lexes_quoted_identifier_operators_without_changing_bare_identifiers() {
+        let tokens = Lexer::lex("subset `subset` `α_2'`", FileID(7)).unwrap();
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|token| &token.content)
+                .collect::<Vec<_>>(),
+            vec![
+                &TokenKind::Identifier("subset".to_owned()),
+                &TokenKind::Operator("subset".to_owned()),
+                &TokenKind::Operator("α_2'".to_owned()),
+                &TokenKind::Eof,
+            ]
+        );
+        assert_eq!(tokens[1].position.index, 7);
+        assert_eq!(tokens[1].position.column, 8);
+        assert_eq!(tokens[1].position.length, 8);
+        assert_eq!(tokens[2].position.length, 6);
+    }
+
+    #[test]
+    fn rejects_invalid_and_unterminated_quoted_operators() {
+        for source in ["``", "`1name`", "`a-b`", "`=`", "`and`"] {
+            let error = Lexer::lex(source, FileID(7)).unwrap_err();
+            assert_eq!(error.kind, LexErrorKind::InvalidQuotedOperator, "{source}");
+            assert_eq!(error.position.length, source.chars().count() as u32);
+        }
+        let error = Lexer::lex("`subset", FileID(7)).unwrap_err();
+        assert_eq!(error.kind, LexErrorKind::UnterminatedQuotedOperator);
+        assert_eq!(error.position.length, 7);
+
+        let mut lexer = Lexer::new("`bad-name` next", FileID(7)).unwrap();
+        assert_eq!(
+            lexer.next().unwrap().unwrap_err().kind,
+            LexErrorKind::InvalidQuotedOperator
+        );
+        assert_eq!(
+            lexer.next().unwrap().unwrap().content,
+            TokenKind::Identifier("next".to_owned())
         );
     }
 
@@ -694,6 +810,19 @@ mod tests {
         assert_eq!(tokens[4].position.index, 10);
         assert_eq!(tokens[4].position.line, 2);
         assert_eq!(tokens[4].position.column, 5);
+    }
+
+    #[test]
+    fn tracks_token_lengths_and_mixed_line_endings() {
+        let tokens = Lexer::lex("αβ 12.5 !:\rγ\r\nδ\nx", FileID(9)).unwrap();
+        assert_eq!(tokens[0].position.length, 2);
+        assert_eq!(tokens[1].position.length, 4);
+        assert_eq!(tokens[2].position.length, 2);
+        for (token, (index, line)) in tokens[3..6].iter().zip([(11, 2), (14, 3), (16, 4)]) {
+            assert_eq!(token.position.index, index);
+            assert_eq!(token.position.line, line);
+            assert_eq!(token.position.column, 1);
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Theorems and Proofs
 
-This chapter is a reference summary for theorem declarations and proof statements. The tutorial examples are in [Writing Proofs](./tutorial/writing-proofs.md), [Sets and Quantifiers](./tutorial/sets-and-quantifiers.md), and [Libraries and Worked Proofs](./tutorial/libraries-and-worked-proofs.md).
+This chapter is a reference summary for theorem declarations and proof statements. The tutorial examples are in [Writing Proofs](../tutorial/writing-proofs.md), [Sets and Quantifiers](../tutorial/sets-and-quantifiers.md), and [Libraries and Worked Proofs](../tutorial/libraries-and-worked-proofs.md).
 
 ## Theorem Structure
 
@@ -22,12 +22,12 @@ theorem name {
 
 ## Declaration Forms
 
-`theorem` requires a proof block. `lemma` and `corollary` use the same semantics.
+A `theorem`, `lemma`, or `corollary` may have an attached proof or a standalone proof declared separately. A declaration is not proved until its proof is checked. These forms have the same proof semantics, but a corollary's signature and proof may cite only previously declared results.
 
 ```brk
 axiom theorem extensionality {
-    suppose A, B : Set;
-    suppose forall x : Set { x : A <=> x : B };
+    suppose A : Set and B : Set;
+    suppose forall x { x : Set => (x : A <=> x : B) };
     then A = B;
 }
 ```
@@ -57,14 +57,15 @@ A scoped supposition proves an implication.
 ### `let`
 
 ```brk
-let x : A;
-let y = f[x];
-let a : A with P[a];
-let a : A by existential_proof;
-let a : A with P[a] by existential_proof;
+let u;
+let x with x : A;
+let y with y = f[x];
+let a with a : A and P[a];
+let a with a : A by existential_proof;
+let a with a : A and P[a] by existential_proof;
 ```
 
-Plain `let x : A` introduces an arbitrary element for universal reasoning. `let x : A by E` eliminates an existential witness.
+`let x;` introduces a fresh local name with implicit condition `true` and requires evidence of `exists x { true }`. Both `let x with x : A;` and `let x with x : A by E;` require evidence that `A` is nonempty. The latter cites `E`; the former uses the active context. The joint proposition must be supported by evidence of suitable values.
 
 ### `then`
 
@@ -88,11 +89,10 @@ Adds an explicit trust dependency. It does not prove the goal.
 ## Uniqueness
 
 ```brk
-exists! x : A { P[x] }
-the x : A { P[x] } by uniqueness_proof;
-let x = the y : A { P[y] } by uniqueness_proof;
+exists! x { x : A and P[x] }
+let! x with x : A and P[x] by uniqueness_proof;
 ```
 
-The source of `the` must prove `exists!`.
+The source of `let!` must prove the corresponding `exists!` proposition. Without an explicit condition, `let! x;` still requires `exists! x { true }`.
 
 Exact inference rules are in [Formal Core](./core.md).

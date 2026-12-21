@@ -37,7 +37,9 @@ pub enum TokenKind {
     Corollary,
     Proof,
     Suppose, // hypothesis declaration
-    Let,     // hypothesis declaration
+    Fix,
+    Let, // hypothesis declaration
+    LetBang,
     Then,
     The,
     As,
@@ -78,18 +80,14 @@ pub enum TokenKind {
     Comma,    // ,
     Semi,     // ;
     Dot,      // .
+    Pipe,     // |
 
-    // Core Operators
-    Colon,            // :
-    NotColon,         // !:
-    ColonEq,          // :=
-    Eq,               // =
-    NotEq,            // !=
-    Arrow,            // ->
-    FatArrow,         // =>
-    DoubleColon,      // ::
-    DoubleArrow,      // <=>
-    Operator(String), // Custom Operator
+    // Reserved syntax and operators
+    Colon,       // :
+    ColonEq,     // :=
+    FatArrow,    // =>
+    DoubleArrow, // <=>
+    Operator(String),
 
     Eof, // End of file
 }
