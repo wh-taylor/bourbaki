@@ -1,3 +1,8 @@
+//! Convert source text into tokens with character-based source positions.
+//!
+//! The lexer recognizes keywords, literals, delimiters, and operator spellings;
+//! operator fixity and meaning are determined by later stages.
+
 use crate::syntax::token::{FileID, Token, TokenKind, TokenPosition};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,9 +21,11 @@ pub enum LexErrorKind {
     UnterminatedString,
 }
 
+// Leave room for one-based line and column positions in u32.
 const MAX_SOURCE_CHARS: usize = (u32::MAX - 1) as usize;
 
 pub struct Lexer {
+    // Index and lengths count Unicode scalar values, not UTF-8 bytes.
     chars: Vec<char>,
     index: u32,
     line: u32,
@@ -85,6 +92,7 @@ impl Lexer {
             return Ok(self.token(TokenKind::Eof, start_index, start_column, start_line, 0));
         };
 
+        // Recognize the compound keywords before splitting identifiers from operators.
         let bang_keyword = if self.starts_with("exists!") {
             Some(("exists!", TokenKind::ExistsBang))
         } else if self.starts_with("let!") {
@@ -224,6 +232,7 @@ impl Lexer {
             }
         }
 
+        // A dot belongs to a number only when followed by a fractional digit.
         if self.peek(0) == Some('.') && self.peek(1).is_some_and(|ch| ch.is_ascii_digit()) {
             value.push('.');
             self.advance();
@@ -326,6 +335,7 @@ impl Lexer {
                     }
                 }
             } else {
+                // advance consumes CRLF together, but string values preserve both characters.
                 if ch == '\r' && self.peek(1) == Some('\n') {
                     value.push('\r');
                     value.push('\n');
@@ -353,6 +363,7 @@ impl Lexer {
         let start_line = self.line;
         let mut value = String::new();
 
+        // Operator runs are maximal, except that a comment opener ends the run.
         while let Some(ch) = self.peek(0) {
             if ch == '/' && self.peek(1) == Some('/') {
                 break;
@@ -383,6 +394,7 @@ impl Lexer {
         let start_line = self.line;
         self.advance();
 
+        // Reuse identifier lexing so reserved words cannot be quoted as operators.
         let identifier = if self
             .peek(0)
             .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
@@ -456,6 +468,7 @@ impl Lexer {
             return;
         };
 
+        // CRLF advances two character offsets but only one source line.
         if ch == '\r' {
             self.index += 1;
             if self.peek(0) == Some('\n') {
@@ -521,6 +534,7 @@ impl Iterator for Lexer {
     type Item = Result<Token, LexError>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        // Unlike lex(), the iterator uses None rather than yielding an EOF token.
         match self.next_token() {
             Ok(token) if matches!(token.content, TokenKind::Eof) => None,
             result => Some(result),

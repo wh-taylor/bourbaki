@@ -1,3 +1,5 @@
+//! Tokens shared by the lexer and parser.
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     pub content: TokenKind,
@@ -10,10 +12,10 @@ pub struct FileID(pub u32);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenPosition {
     pub file_id: FileID,
-    pub index: u32,  // Character offset in the source file
-    pub column: u32, // Character column of the first character
+    pub index: u32,  // Zero-based Unicode scalar offset
+    pub column: u32, // One-based character column
     pub line: u32,
-    pub length: u32,
+    pub length: u32, // Length in Unicode scalar values
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +89,7 @@ pub enum TokenKind {
     ColonEq,     // :=
     FatArrow,    // =>
     DoubleArrow, // <=>
+    // Includes custom and built-in operator spellings; fixity is not a token property.
     Operator(String),
 
     Eof, // End of file

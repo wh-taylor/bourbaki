@@ -340,6 +340,8 @@ fn load(
         return Ok(false);
     }
     let data = sources[name].clone();
+    // Imported fixities are needed to parse expressions, so read headers without
+    // recursively parsing the imported modules; module cycles are checked later.
     let mut imported_fixities = HashMap::new();
     for declaration in &data.imports {
         let Declaration::Import {

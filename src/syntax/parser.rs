@@ -1,3 +1,8 @@
+//! Parse tokens into surface syntax, tracking operator fixity as scopes change.
+//!
+//! Logical connectives have fixed precedence; other operators use declarations
+//! and imported fixities. Name lookup and type checking happen after parsing.
+
 use std::collections::{HashMap, HashSet};
 
 use crate::syntax::{
@@ -12,6 +17,7 @@ use crate::syntax::{
 const DEFAULT_PRECEDENCE: u16 = 50;
 const COMPARISON_PRECEDENCE: u16 = 20;
 const ARROW_PRECEDENCE: u16 = 30;
+// Bound both recursive parsing and the depth of the resulting expression tree.
 const MAX_PARSE_DEPTH: usize = 56;
 const MAX_EXPRESSION_DEPTH: usize = 128;
 
@@ -40,10 +46,12 @@ pub enum ParseErrorKind {
 pub struct Parser {
     tokens: Vec<Token>,
     cursor: usize,
+    // Fixities apply from their introduction onward in their lexical scope.
     scopes: Vec<HashMap<String, OperatorFixities>>,
     next_node_id: u32,
     parse_depth: usize,
     expression_depths: HashMap<NodeId, usize>,
+    // The key is the character offset of an import declaration.
     imported_fixities: Option<HashMap<u32, Vec<(String, Fixity)>>>,
     scanning_headers: bool,
 }
@@ -60,6 +68,7 @@ pub(crate) struct ModuleHeaders {
 #[derive(Debug, Clone, Copy, Default)]
 struct OperatorFixities {
     prefix: Option<Fixity>,
+    // Infix and postfix share a position and cannot coexist in one scope.
     trailing: Option<Fixity>,
 }
 
@@ -120,6 +129,8 @@ impl Parser {
     }
 
     pub(crate) fn scan_headers(mut self) -> Result<ModuleHeaders, ParseError> {
+        // Gather top-level imports and exports without parsing expressions:
+        // their fixities may depend on headers from other modules.
         self.scanning_headers = true;
         let mut headers = ModuleHeaders {
             operators: Vec::new(),
@@ -288,6 +299,8 @@ impl Parser {
         if !self.scanning_headers
             && let Some(operator) = &operator
         {
+            // Install inherited fixities at this import, not earlier in the file.
+            // A standalone parser can install an explicit override without loading modules.
             let fixities = if let Some(imported) = &self.imported_fixities {
                 Some(
                     imported
@@ -563,6 +576,8 @@ impl Parser {
         allow_body: bool,
         install_flat: bool,
     ) -> Result<Introduction, ParseError> {
+        // Introduced fixities are available in the condition and body. Only a
+        // flat introduction can leave them active in the enclosing scope.
         let fixities = Self::symbol_fixities(&symbols);
         let intro = self.in_scope(|parser| {
             parser.install_fixities(fixities.clone())?;
@@ -628,6 +643,7 @@ impl Parser {
         };
         self.advance();
         let right = self.parse_expression()?;
+        // Build references to each introduced symbol while retaining one RHS.
         let mut left = Vec::with_capacity(symbols.len());
         for symbol in symbols {
             let value = match &symbol.kind {
@@ -784,6 +800,7 @@ impl Parser {
     }
 
     fn parse_expression_inner(&mut self) -> Result<Node<Expression>, ParseError> {
+        // Biconditional is non-associative; implication below is right-associative.
         let left = self.parse_implication()?;
         if !matches!(self.current().content, TokenKind::DoubleArrow) {
             return Ok(left);
@@ -863,6 +880,7 @@ impl Parser {
     fn parse_negation(&mut self) -> Result<Node<Expression>, ParseError> {
         match self.current().content {
             TokenKind::Not => {
+                // Negation is represented as implication to false.
                 let start = self.advance();
                 let expression = self.with_parse_depth(Self::parse_negation)?;
                 let span = span_from_token_to_span(&start.position, &expression.span);
@@ -898,6 +916,8 @@ impl Parser {
             parser.parse_binder_body()
         })?;
         let span = span_from_token_to_span(&start.position, &end);
+        // Unique existence keeps its binder group; other groups become nested
+        // quantifiers sharing a span so resolution can preserve their scope.
         if quantifier == Quantifier::ExistsUnique {
             return self.expression_node(
                 span,
@@ -926,6 +946,8 @@ impl Parser {
         let start = self.expect_kind(TokenKind::Lambda, "lambda")?;
         let parameter = self.expect_identifier()?.0;
         self.expect_kind(TokenKind::Colon, ":")?;
+        // The domain can itself contain braces or dots, so distinguish the
+        // braced body from the top-level dot form before parsing the body.
         let dot = self.find_lambda_dot(self.cursor, true);
         let domain = match dot {
             // Without a top-level brace, the braced interpretation cannot apply.
@@ -1018,6 +1040,7 @@ impl Parser {
     }
 
     fn parse_lambda_domain(&mut self, end: usize) -> Result<Node<Expression>, ParseError> {
+        // Parse the domain as a bounded token slice, retaining fixities and node IDs.
         let mut tokens = self.tokens[self.cursor..end].to_vec();
         let mut position = self.tokens[end].position.clone();
         position.length = 0;
@@ -1048,6 +1071,8 @@ impl Parser {
         min_precedence: u16,
         enclosing_infix: Option<(u16, Associativity)>,
     ) -> Result<Node<Expression>, ParseError> {
+        // Precedence climbing handles prefix, infix, and postfix forms; equal
+        // precedence requires compatible associativity.
         let mut left = if let Some(operator) = self.current_operator() {
             match self.lookup_prefix_fixity(&operator) {
                 Some(Fixity::Prefix { precedence }) => {
@@ -1141,6 +1166,7 @@ impl Parser {
         if matches!(self.current().content, TokenKind::LBrace) {
             return self.parse_set();
         }
+        // Adjacent preatoms form juxtaposition; its operator is resolved later.
         let mut left = self.parse_preatom()?;
         while self.starts_atom() {
             let right = self.parse_preatom()?;
@@ -1156,6 +1182,7 @@ impl Parser {
     }
 
     fn parse_preatom(&mut self) -> Result<Node<Expression>, ParseError> {
+        // Application and member suffixes bind before adjacent preatoms combine.
         let mut expression = self.parse_atom()?;
         loop {
             match self.current().content {
@@ -1220,6 +1247,7 @@ impl Parser {
     }
 
     fn parse_parenthesized(&mut self, opening: Token) -> Result<Node<Expression>, ParseError> {
+        // A parenthesized operator is a value; form-less values are resolved later.
         let form = match self.current().content {
             TokenKind::Prefix => Some(OperatorForm::Prefix),
             TokenKind::Infix => Some(OperatorForm::Infix),
@@ -1316,6 +1344,7 @@ impl Parser {
     }
 
     fn looks_like_set_builder(&self) -> bool {
+        // A top-level pipe distinguishes a builder from an enumerated set.
         if !matches!(self.current().content, TokenKind::Identifier(_)) {
             return false;
         }
@@ -1377,6 +1406,7 @@ impl Parser {
 
     fn install_fixities(&mut self, fixities: Vec<OperatorFixity>) -> Result<(), ParseError> {
         let scope = self.scopes.last_mut().expect("root scope exists");
+        // Validate the entire batch before changing the scope.
         let mut pending: HashMap<String, OperatorFixities> = HashMap::new();
         for (operator, fixity, span) in fixities {
             let existing = scope.get(&operator).copied().unwrap_or_default();
@@ -1538,6 +1568,8 @@ impl Parser {
         span: SourceSpan,
         kind: Expression,
     ) -> Result<Node<Expression>, ParseError> {
+        // Track structural depth separately from parser recursion so later
+        // recursive consumers do not receive arbitrarily deep trees.
         let depth_of = |node: &Node<Expression>| {
             *self
                 .expression_depths

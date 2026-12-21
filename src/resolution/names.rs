@@ -1,3 +1,9 @@
+//! Resolve collected modules into scoped bindings and references.
+//!
+//! Imports are checked for cycles first. Each module then collects its global
+//! names before resolving declaration bodies, and the resulting declaration
+//! dependencies are checked for cycles across the project.
+
 use std::collections::{HashMap, HashSet};
 
 use crate::syntax::ast::{
@@ -10,8 +16,10 @@ use super::{
     Namespace, Reference, ResolutionError, ResolvedModule, ResolvedProject, SymbolId, Target,
 };
 
+// Node IDs are file-local, so graph keys also include the module name.
 type DeclarationKey = (String, NodeId);
 
+// Namespaces are separate; an operator's form is part of its lookup key.
 #[derive(Default)]
 struct Scope {
     terms: HashMap<String, SymbolId>,
@@ -21,15 +29,19 @@ struct Scope {
     modules: HashMap<String, String>,
 }
 
+// A resolver handles one module while consulting exports from all loaded modules.
 struct Resolver<'a> {
     modules: &'a HashMap<String, &'a ModuleData>,
     module: &'a ModuleData,
+    // The first scope holds globals; later scopes shadow it until popped.
     scopes: Vec<Scope>,
     visible_modules: HashSet<String>,
     bindings: HashMap<NodeId, SymbolId>,
+    // Locals remain identifiable after their scope is popped and are not graph nodes.
     locals: HashSet<SymbolId>,
     references: Vec<Reference>,
     dependencies: HashMap<DeclarationKey, HashSet<DeclarationKey>>,
+    // References to global symbols add edges from the current declaration.
     owner: Option<DeclarationKey>,
     corollary_order: Option<(String, usize)>,
     corollary_dependencies: HashSet<String>,
@@ -78,6 +90,7 @@ pub(super) fn resolve(modules: Vec<ModuleData>) -> Result<ResolvedProject, Vec<R
             ignore_self_dependency: false,
             structure_body: false,
         };
+        // Collect the whole module first so acyclic forward references can resolve.
         resolver.collect_globals().map_err(|error| vec![error])?;
         resolver
             .resolve_declarations()
@@ -104,6 +117,8 @@ pub(super) fn resolve(modules: Vec<ModuleData>) -> Result<ResolvedProject, Vec<R
 }
 
 impl Resolver<'_> {
+    // Install exports and imports in the root scope, preserving the original
+    // symbol identity even when an import gives it a different local name.
     fn collect_globals(&mut self) -> Result<(), ResolutionError> {
         for declaration in &self.module.syntax.kind.declarations {
             let inner = match &declaration.kind {
@@ -155,6 +170,8 @@ impl Resolver<'_> {
                         }
                     }
                     Import::Module { path, alias } => {
+                        // An unaliased dotted import binds its root; an alias binds
+                        // the full path directly. Visible prefixes support dot lookup.
                         let (name, target) = match alias {
                             Some(alias) => (alias.clone(), path.clone()),
                             None => {
@@ -223,6 +240,8 @@ impl Resolver<'_> {
                     self.resolve_term(concept, declaration.id, &declaration.span)?;
                     self.structure_body = true;
                     self.with_scope(|resolver| {
+                        // The instance name and parameters are local within the body;
+                        // the exported structure symbol remains in the outer scope.
                         let (name, namespace, form) = introduced_name(&symbol.kind);
                         resolver.introduce_name(
                             name,
@@ -250,12 +269,15 @@ impl Resolver<'_> {
                         self.corollary_dependencies =
                             self.imported_modules(&self.module.source.name);
                     }
+                    // Proofs must reintroduce signature assumptions and fixities.
                     self.with_scope(|resolver| resolver.resolve_statements(signature))?;
                     if let Some(proof) = proof {
                         self.with_scope(|resolver| resolver.resolve_statements(proof))?;
                     }
                 }
                 Declaration::Proof { path, body } => {
+                    // A standalone proof contributes dependencies to its theorem,
+                    // including when the theorem belongs to another module.
                     self.owner = None;
                     let target =
                         self.resolve_proof_path(path, declaration.id, &declaration.span)?;
@@ -321,6 +343,7 @@ impl Resolver<'_> {
         &mut self,
         statements: &[Node<Statement>],
     ) -> Result<(), ResolutionError> {
+        // Flat introductions extend the current scope; bodies get a child scope.
         for statement in statements {
             match &statement.kind {
                 Statement::Suppose {
@@ -351,6 +374,7 @@ impl Resolver<'_> {
                     body,
                     ..
                 } => {
+                    // Witness sources are resolved before the new names are visible.
                     let sources = match &statement.kind {
                         Statement::Let { sources, .. } => sources.as_slice(),
                         _ => &[],
@@ -393,6 +417,8 @@ impl Resolver<'_> {
         expression: &Node<Expression>,
         symbols: &[Node<IntroducedSymbol>],
     ) -> Result<(), ResolutionError> {
+        // Shared conditions contain synthetic references to the introduced names.
+        // Resolve those references without treating them as recursive dependencies.
         let shared_start = symbols.first().map(|symbol| symbol.span.start_char);
         match &expression.kind {
             Expression::And(items)
@@ -457,6 +483,8 @@ impl Resolver<'_> {
         &mut self,
         expression: &Node<Expression>,
     ) -> Result<Target, ResolutionError> {
+        // Most composite expressions resolve their children without naming a
+        // module or symbol themselves. Dotted module paths are an exception.
         match &expression.kind {
             Expression::Identifier(name) => {
                 self.resolve_term(name, expression.id, &expression.span)
@@ -537,6 +565,7 @@ impl Resolver<'_> {
                 Ok(Target::DeferredMember)
             }
             Expression::Juxtaposition { left, right } => {
+                // Juxtaposition uses the in-scope infix multiplication operator.
                 self.resolve_operator(
                     "*",
                     Some(OperatorForm::Infix),
@@ -597,6 +626,8 @@ impl Resolver<'_> {
 
     fn resolve_quantified(&mut self, expression: &Node<Expression>) -> Result<(), ResolutionError> {
         self.with_scope(|resolver| {
+            // The parser expands grouped binders into nested nodes with one span.
+            // Keep those binders in one scope; explicitly nested quantifiers recurse.
             let start = expression.span.start_char;
             let mut current = expression;
             loop {
@@ -631,6 +662,7 @@ impl Resolver<'_> {
         base: &Node<Expression>,
         field: &Node<Expression>,
     ) -> Result<Target, ResolutionError> {
+        // Module members can be resolved now; value members need type information.
         let base_target = if let Expression::Identifier(name) = &base.kind {
             if let Some(module) = self.lookup_module(name) {
                 if self.lookup_term(name).is_some() {
@@ -725,6 +757,8 @@ impl Resolver<'_> {
         node: NodeId,
         span: &SourceSpan,
     ) -> Result<Target, ResolutionError> {
+        // Citations can name a proof or a structure; paths through values retain
+        // the resolved base and defer the remaining member lookup.
         let Some(first) = path.first() else {
             return Err(error_at("B0024", "empty proof path".to_owned(), span));
         };
@@ -932,6 +966,8 @@ impl Resolver<'_> {
 
     fn lookup_operator(&self, name: &str, form: OperatorForm) -> Option<SymbolId> {
         for scope in self.scopes.iter().rev() {
+            // Infix and postfix share the trailing position: either shadows both
+            // outer trailing forms, even if it is not the requested form.
             if form != OperatorForm::Prefix {
                 if let Some(symbol) = scope
                     .operators
@@ -1007,6 +1043,7 @@ impl Resolver<'_> {
                 if scope.labels.contains_key(name) || scope.proofs.contains_key(name) {
                     true
                 } else {
+                    // Structure labels also participate in proof-source lookup.
                     scope.labels.insert(name.to_owned(), symbol.clone());
                     scope.proofs.insert(name.to_owned(), symbol);
                     false
@@ -1039,6 +1076,7 @@ impl Resolver<'_> {
         &mut self,
         f: impl FnOnce(&mut Self) -> Result<T, ResolutionError>,
     ) -> Result<T, ResolutionError> {
+        // Pop even on an error so the surrounding resolver state stays balanced.
         self.scopes.push(Scope::default());
         let result = f(self);
         self.scopes.pop();
@@ -1050,6 +1088,7 @@ impl Resolver<'_> {
             return None;
         }
         let module = self.modules.get(&symbol.module)?;
+        // Multiple introduced symbols can belong to one declaration.
         let owner = module
             .owners
             .get(&symbol.node)
@@ -1096,6 +1135,8 @@ impl Resolver<'_> {
         symbol: SymbolId,
         span: &SourceSpan,
     ) -> Result<Target, ResolutionError> {
+        // Global corollary citations must precede the corollary in its module
+        // or come from its transitive imports, even in an external proof.
         if let (Some(key), Some((module, limit))) =
             (self.declaration_key(&symbol), &self.corollary_order)
         {
@@ -1131,6 +1172,7 @@ fn direct_imports(module: &ModuleData, modules: &HashMap<String, &ModuleData>) -
         };
         dependencies.insert(target.clone());
         if matches!(import, Import::Module { alias: None, .. }) {
+            // Existing ancestors exposed by a dotted import are dependencies too.
             let mut prefix = String::new();
             let mut parts = target.split('.').peekable();
             while let Some(part) = parts.next() {
@@ -1196,6 +1238,8 @@ fn select_operator(
 fn find_cycle(
     graph: &HashMap<DeclarationKey, HashSet<DeclarationKey>>,
 ) -> Option<Vec<DeclarationKey>> {
+    // Iterative DFS avoids recursion; sorted traversal makes diagnostics stable.
+    // Active nodes are on the current path, while done nodes are fully explored.
     let mut done = HashSet::new();
     let mut keys: Vec<_> = graph.keys().cloned().collect();
     keys.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.0.cmp(&right.1.0)));

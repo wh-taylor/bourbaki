@@ -1,8 +1,12 @@
+//! Surface syntax retained for name resolution and later elaboration.
+
 use crate::syntax::token::FileID;
 
+/// A syntax-node identifier local to one parsed file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(pub u32);
 
+/// A half-open character range with a one-based starting line and column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceSpan {
     pub file_id: FileID,
@@ -61,7 +65,9 @@ pub enum Declaration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperatorImport {
     pub operator: String,
+    /// Selects the source form without overriding its fixity.
     pub fixity: Option<Fixity>,
+    /// An optional local fixity override, which can also rename the operator.
     pub alias: Option<Node<OperatorAlias>>,
 }
 
@@ -83,7 +89,7 @@ pub enum Statement {
     Suppose {
         proposition: Node<Expression>,
         label: Option<String>,
-        body: Option<Vec<Node<Statement>>>,
+        body: Option<Vec<Node<Statement>>>, // None means the label remains in the current scope.
     },
     Fix {
         symbols: Vec<Node<IntroducedSymbol>>,
@@ -94,7 +100,7 @@ pub enum Statement {
     Let {
         symbols: Vec<Node<IntroducedSymbol>>,
         condition: Node<Expression>,
-        unique: bool,
+        unique: bool, // Retains the distinction between let and let!.
         label: Option<String>,
         sources: Vec<Vec<String>>,
         body: Option<Vec<Node<Statement>>>,
@@ -156,6 +162,7 @@ pub enum Expression {
     Boolean(bool),
     OperatorValue {
         operator: String,
+        // None leaves the form to name resolution, which can report ambiguity.
         form: Option<OperatorForm>,
     },
     Application {
@@ -194,6 +201,7 @@ pub enum Expression {
         right: Box<Node<Expression>>,
     },
     Juxtaposition {
+        // Resolution binds juxtaposition to the in-scope infix *.
         left: Box<Node<Expression>>,
         right: Box<Node<Expression>>,
     },
@@ -204,6 +212,7 @@ pub enum Expression {
         right: Box<Node<Expression>>,
     },
     SharedInfix {
+        // Several introduced symbols share one right-hand expression.
         operator: String,
         associativity: Associativity,
         left: Vec<Node<Expression>>,

@@ -26,6 +26,7 @@ pub enum Namespace {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SymbolId {
     pub module: String,
+    /// Syntax node IDs are local to the defining module.
     pub node: NodeId,
     pub namespace: Namespace,
     pub form: Option<OperatorForm>,
@@ -36,11 +37,13 @@ pub enum Target {
     Symbol(SymbolId),
     Module(String),
     Builtin(String),
+    /// Member lookup and its dependency checks require type-directed elaboration.
     DeferredMember,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
+    /// Multiple references can share a node, such as a statement with several citations.
     pub node: NodeId,
     pub target: Target,
 }
