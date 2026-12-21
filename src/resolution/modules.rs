@@ -167,7 +167,7 @@ fn resolve(
     while let Some(module_name) = queue.pop_front() {
         let declarations = loaded[&module_name].syntax.kind.declarations.clone();
         for declaration in declarations {
-            let Declaration::Use {
+            let Declaration::Import {
                 path,
                 alias,
                 operator,
@@ -192,7 +192,7 @@ fn resolve(
             let mut symbols = Vec::new();
             if let Some(parent) = &parent {
                 if load(provider, parent, &mut loaded, &mut sources, &mut absent)? {
-                    let final_name = path.last().expect("use paths are nonempty");
+                    let final_name = path.last().expect("import paths are nonempty");
                     for namespace in [Namespace::Term, Namespace::Proof, Namespace::Label] {
                         let key = (namespace, final_name.clone(), None);
                         if let Some(symbol) = loaded[parent].exports.get(&key) {
@@ -342,7 +342,7 @@ fn load(
     let data = sources[name].clone();
     let mut imported_fixities = HashMap::new();
     for declaration in &data.imports {
-        let Declaration::Use {
+        let Declaration::Import {
             path,
             operator: Some(operator),
             ..
@@ -436,7 +436,7 @@ fn load(
                     &declaration.span,
                 )?;
             }
-            Declaration::Use { .. } | Declaration::Proof { .. } => {}
+            Declaration::Import { .. } | Declaration::Proof { .. } => {}
             Declaration::Axiom { .. } => unreachable!("axioms cannot wrap axioms"),
         }
     }

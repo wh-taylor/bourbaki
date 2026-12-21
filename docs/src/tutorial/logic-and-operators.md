@@ -178,7 +178,7 @@ The alias belongs to the current scope. Its equality must be justified like any 
 
 ## Operator Scope
 
-Operator declarations affect parsing from their declaration onward in the current block. Nested blocks inherit enclosing fixities; a nested declaration can shadow one, and that shadow disappears when the nested block ends. A fixity is not exported from its block or imported with a module. Import an operator with its fixity using `use algebra.(+);`, or override it locally with `use algebra.(+) as infixl 50 +;`.
+Operator declarations affect parsing from their declaration onward in the current block. Nested blocks inherit enclosing fixities; a nested declaration can shadow one, and that shadow disappears when the nested block ends. A fixity is not exported from its block or imported with a module. Import an operator with its fixity using `import algebra.(+);`, or override it locally with `import algebra.(+) as infixl 50 +;`.
 
 Operators and ordinary names use separate namespaces. Declaring notation does not add a ZFC constant or theorem.
 

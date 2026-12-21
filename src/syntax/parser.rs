@@ -130,9 +130,9 @@ impl Parser {
         let mut in_definition = false;
         while !matches!(self.current().content, TokenKind::Eof) {
             match self.current().content {
-                TokenKind::Use if depth == 0 => {
+                TokenKind::Import if depth == 0 => {
                     in_definition = false;
-                    headers.imports.push(self.parse_use()?);
+                    headers.imports.push(self.parse_import()?);
                 }
                 TokenKind::Define if depth == 0 => {
                     in_definition = true;
@@ -208,7 +208,7 @@ impl Parser {
 
     fn parse_declaration(&mut self) -> Result<Node<Declaration>, ParseError> {
         match self.current().content {
-            TokenKind::Use => self.parse_use(),
+            TokenKind::Import => self.parse_import(),
             TokenKind::Define => self.parse_define(),
             TokenKind::Theorem | TokenKind::Lemma | TokenKind::Corollary => self.parse_theorem(),
             TokenKind::Proof => self.parse_proof(),
@@ -217,8 +217,8 @@ impl Parser {
         }
     }
 
-    fn parse_use(&mut self) -> Result<Node<Declaration>, ParseError> {
-        let start = self.expect_kind(TokenKind::Use, "use")?;
+    fn parse_import(&mut self) -> Result<Node<Declaration>, ParseError> {
+        let start = self.expect_kind(TokenKind::Import, "import")?;
         let mut path = vec![self.expect_identifier()?.0];
         let mut imported_operator = None;
         while matches!(self.current().content, TokenKind::Dot) {
@@ -318,7 +318,7 @@ impl Parser {
         }
         Ok(self.node(
             span_between(&start.position, &end.position),
-            Declaration::Use {
+            Declaration::Import {
                 path,
                 alias,
                 operator,
@@ -1730,9 +1730,16 @@ mod tests {
     }
 
     #[test]
+    fn import_replaces_use_as_a_declaration_keyword() {
+        file("import use; define use = 1;");
+        assert!(parser("use algebra;").parse_file_complete().is_err());
+        assert!(parser("define import = 1;").parse_file_complete().is_err());
+    }
+
+    #[test]
     fn parses_declaration_forms_and_independent_proofs() {
         let source = r#"
-            use algebra.groups as Groups;
+            import algebra.groups as Groups;
             define G : Group[infixl 50 *] {
                 then a * b = c;
             }
@@ -1747,7 +1754,7 @@ mod tests {
         assert_eq!(file.kind.declarations.len(), 8);
         assert!(matches!(
             &file.kind.declarations[0].kind,
-            Declaration::Use { path, alias: Some(alias), .. }
+            Declaration::Import { path, alias: Some(alias), .. }
                 if path == &["algebra", "groups"] && alias == "Groups"
         ));
         assert!(matches!(
@@ -1797,7 +1804,7 @@ mod tests {
 
     #[test]
     fn operator_imports_use_supplied_or_overridden_fixities() {
-        let source = "use algebra.(+); theorem t {} proof { then a + b; }";
+        let source = "import algebra.(+); theorem t {} proof { then a + b; }";
         parser(source)
             .with_imported_fixities(HashMap::from([(
                 0,
@@ -1811,20 +1818,20 @@ mod tests {
             )]))
             .parse_file_complete()
             .unwrap();
-        file("use algebra.(+) as infixl 50 +; theorem t {} proof { then a + b; }");
+        file("import algebra.(+) as infixl 50 +; theorem t {} proof { then a + b; }");
         file(
-            "use algebra.(prefix -) as prefix 70 -; use algebra.(infix -) as infixl 50 -; \
+            "import algebra.(prefix -) as prefix 70 -; import algebra.(infix -) as infixl 50 -; \
               theorem t {} proof { then -a - b; }",
         );
-        file("use algebra.(+); theorem t {} proof { then algebra.(+); }");
+        file("import algebra.(+); theorem t {} proof { then algebra.(+); }");
         assert!(matches!(
-            parser("use algebra.(+); theorem t {} proof { then a + b; }")
+            parser("import algebra.(+); theorem t {} proof { then a + b; }")
                 .parse_file_complete()
                 .unwrap_err()
                 .kind,
             ParseErrorKind::MissingFixity(ref op) if op == "+"
         ));
-        for source in ["use algebra.(+);", "use algebra.(+) as infixl 50 +;"] {
+        for source in ["import algebra.(+);", "import algebra.(+) as infixl 50 +;"] {
             assert!(matches!(
                 parser(source)
                     .with_imported_fixities(HashMap::new())
@@ -1835,17 +1842,17 @@ mod tests {
             ));
         }
         assert!(
-            parser("use algebra.(infixl 0 +);")
+            parser("import algebra.(infixl 0 +);")
                 .parse_file_complete()
                 .is_err()
         );
         assert!(
-            parser("use algebra.(infixl =);")
+            parser("import algebra.(infixl =);")
                 .parse_file_complete()
                 .is_err()
         );
         assert!(
-            parser("use algebra.(+) as plus;")
+            parser("import algebra.(+) as plus;")
                 .parse_file_complete()
                 .is_err()
         );

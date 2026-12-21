@@ -16,7 +16,7 @@ Source files are limited to `u32::MAX - 1` Unicode scalar values so zero-based o
 Reserved words cannot be identifiers:
 
 ```text
-use, as, infix, infixl, infixr, prefix, postfix, the, sorry,
+import, as, infix, infixl, infixr, prefix, postfix, the, sorry,
 define, axiom, theorem, lemma, corollary, proof,
 suppose, fix, let, let!, then, with, by,
 forall, exists, exists!, and, or, not,
@@ -32,7 +32,7 @@ Square brackets denote an optional part, `*` means zero or more repetitions, `+`
 
 ```text
 file ::= declaration*
-declaration ::= use | define | theorem | proof | axiom
+declaration ::= import | define | theorem | proof | axiom
 
 identifier ::= (UnicodeAlphabetic | "_") (UnicodeAlphanumeric | "_" | "'")*
 operator ::= symbolic_operator | "`" identifier "`"
@@ -51,7 +51,7 @@ integer ::= ASCII_DIGIT+
 path_ids ::= path_id ("," path_id)*
 path_id ::= identifier ("." identifier)*
 
-use ::= "use" (path_id ["as" identifier]
+import ::= "import" (path_id ["as" identifier]
     | path_id "." "(" [fixity_annotation] operator ")" ["as" fixity_annotation introduced_operator]) ";"
 define ::= "define" introduced_symbol ":" identifier ["[" introduced_symbols "]"] "{" statement* "}"
     | "define" infixed_symbols ["with" expression] ["as" identifier] ["by" path_ids] ";"
@@ -168,11 +168,11 @@ Bourbaki has lexical scope.
 
 * Every declaration is accessible.
 * Modules are named by dotted paths.
-* `use module.path;` makes the top module available for qualified access.
-* `use module.path.Name;` imports `Name` into the local scope.
-* `use module.path.Name as Alias;` imports `Name` under `Alias`.
-* `use module.path.(+);` imports an operator and its exported fixities.
-* `use module.path.(+) as infixl 50 +;` imports it with a local fixity override.
+* `import module.path;` makes the top module available for qualified access.
+* `import module.path.Name;` imports `Name` into the local scope.
+* `import module.path.Name as Alias;` imports `Name` under `Alias`.
+* `import module.path.(+);` imports an operator and its exported fixities.
+* `import module.path.(+) as infixl 50 +;` imports it with a local fixity override.
 * A theorem signature is a scope containing every signature premise and the goal.
 * Attached and standalone proofs start without the theorem signature's suppositions or fixities.
 * `suppose P { ... }` introduces $P$ only inside the block and adds $P => Q$ outside if $Q$ is proved.
@@ -528,7 +528,7 @@ Set comprehensions use `{ x : A | P[x] }`. They elaborate to ZFC separation:
 { x : A | P[x] } = { x : A : P[x] }
 ```
 
-## 10. Module and `use` Semantics
+## 10. Module and `import` Semantics
 
 A module is a Python-style dotted namespace backed by source files.
 
@@ -540,16 +540,16 @@ A module is a Python-style dotted namespace backed by source files.
 Python-inspired imports are supported:
 
 ```brk
-use algebra;
-use algebra.groups;
-use algebra.groups.Group;
-use algebra.groups.Group as AbstractGroup;
-use algebra.groups.(+);
-use algebra.groups.(*) as infixl 50 *;
-use algebra.groups.(infix -) as infixl 50 ~;
+import algebra;
+import algebra.groups;
+import algebra.groups.Group;
+import algebra.groups.Group as AbstractGroup;
+import algebra.groups.(+);
+import algebra.groups.(*) as infixl 50 *;
+import algebra.groups.(infix -) as infixl 50 ~;
 ```
 
-`use module.path;` makes the module accessible through its dotted name. `use module.path.Name;` imports `Name` into the local scope. `as` renames the final module or declaration.
+`import module.path;` makes the module accessible through its dotted name. `import module.path.Name;` imports `Name` into the local scope. `as` renames the final module or declaration.
 
 For an unaliased module import, existing ancestor modules are loaded and available for qualified access; missing ancestor source files do not prevent access to the imported module. Loaded ancestors participate in module dependency and cycle checks.
 

@@ -137,7 +137,7 @@ Juxtaposition binds more tightly than declared operators and resolves to the in-
 * declaration collection;
 * lexical scope tables;
 * five namespaces for terms, operators, proof facts, labels, and modules;
-* `use` dotted paths and aliases;
+* `import` dotted paths and aliases;
 * cycle detection.
 
 ### Module Rules
@@ -146,11 +146,11 @@ Resolve external modules as follows:
 
 * `algebra.brk` maps to module `algebra`;
 * `algebra/groups.brk` maps to module `algebra.groups`;
-* `use algebra.groups;` loads `algebra/groups.brk`;
-* `use algebra.groups.Group;` imports `Group` into the local scope;
-* `use algebra.groups.Group as G;` binds the imported declaration as `G`.
-* `use algebra.groups.(*);` imports an operator with its exported fixity;
-* `use algebra.groups.(*) as infixl 50 *;` overrides the imported fixity locally.
+* `import algebra.groups;` loads `algebra/groups.brk`;
+* `import algebra.groups.Group;` imports `Group` into the local scope;
+* `import algebra.groups.Group as G;` binds the imported declaration as `G`.
+* `import algebra.groups.(*);` imports an operator with its exported fixity;
+* `import algebra.groups.(*) as infixl 50 *;` overrides the imported fixity locally.
 
 The library exposes `resolution::resolve_sources` for named in-memory sources and `resolution::resolve_project` for a filesystem root and entry modules. These entry points load imported operator headers before parsing dependent expressions. `Parser::new` alone does not load modules and therefore cannot infer imported fixities. Resolved modules retain syntax, bindings, and references. Value-member references remain deferred for type-directed resolution; the resolver currently stops at the first diagnostic.
 

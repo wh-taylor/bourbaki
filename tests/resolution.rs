@@ -25,7 +25,7 @@ fn resolves_declarations_imports_aliases_and_qualified_paths() {
         source(
             "main",
             2,
-            "use lib; use lib.x as y; use lib.fact; \
+            "import lib; import lib.x as y; import lib.fact; \
              theorem t { then y = lib.x; } proof { then true by fact; then true by lib.fact; }",
         ),
     ];
@@ -45,13 +45,22 @@ fn resolves_declarations_imports_aliases_and_qualified_paths() {
 }
 
 #[test]
+fn resolves_imports_from_a_module_named_use() {
+    let sources = [
+        source("use", 1, "define x = 1;"),
+        source("main", 2, "import use; theorem t { then use.x = 1; }"),
+    ];
+    resolve_sources(&sources, &["main"]).unwrap();
+}
+
+#[test]
 fn resolves_nested_modules_without_a_parent_source_file() {
     let sources = [
         source("math.algebra", 1, "define zero = 0;"),
         source(
             "main",
             2,
-            "use math.algebra; theorem t { then math.algebra.zero = 0; }",
+            "import math.algebra; theorem t { then math.algebra.zero = 0; }",
         ),
     ];
     resolve_sources(&sources, &["main"]).unwrap();
@@ -66,7 +75,7 @@ fn nested_module_import_exposes_existing_ancestors() {
         source(
             "main",
             4,
-            "use a.b.c; corollary result { then a.root = a.b.middle; } \
+            "import a.b.c; corollary result { then a.root = a.b.middle; } \
              proof { then a.b.c.leaf = a.root by a.fact; }",
         ),
     ];
@@ -89,7 +98,7 @@ fn nested_module_import_exposes_existing_ancestors() {
         source(
             "main",
             3,
-            "use a.b.c; theorem t { then a.root = a.b.c.leaf; }",
+            "import a.b.c; theorem t { then a.root = a.b.c.leaf; }",
         ),
     ];
     resolve_sources(&missing_intermediate, &["main"]).unwrap();
@@ -98,12 +107,12 @@ fn nested_module_import_exposes_existing_ancestors() {
 #[test]
 fn ancestor_imports_participate_in_cycle_detection() {
     let cycle = [
-        source("a", 1, "use main;"),
+        source("a", 1, "import main;"),
         source("a.b", 2, ""),
-        source("main", 3, "use a.b;"),
+        source("main", 3, "import a.b;"),
     ];
     assert_eq!(error(&cycle, "main"), "B0023");
-    let parent_imports_child = [source("a", 1, "use a.b;"), source("a.b", 2, "")];
+    let parent_imports_child = [source("a", 1, "import a.b;"), source("a.b", 2, "")];
     resolve_sources(&parent_imports_child, &["a"]).unwrap();
 }
 
@@ -112,11 +121,11 @@ fn rejects_ambiguous_or_missing_imports() {
     let sources = [
         source("a", 1, "define b = 1;"),
         source("a.b", 2, ""),
-        source("main", 3, "use a.b;"),
+        source("main", 3, "import a.b;"),
     ];
     assert_eq!(error(&sources, "main"), "B0003");
     for parent in ["define b = 1;", "theorem b {}"] {
-        for import in ["use a.b.(+);", "use a.b.(infixl 50 +);"] {
+        for import in ["import a.b.(+);", "import a.b.(infixl 50 +);"] {
             let sources = [
                 source("a", 1, parent),
                 source("a.b", 2, "axiom define infixl + : Set;"),
@@ -129,11 +138,11 @@ fn rejects_ambiguous_or_missing_imports() {
         let sources = [
             source("a", 1, parent),
             source("a.b", 2, ""),
-            source("main", 3, "use a.b.(+);"),
+            source("main", 3, "import a.b.(+);"),
         ];
         assert_eq!(error(&sources, "main"), "B0003");
     }
-    let missing = [source("main", 1, "use absent.name;")];
+    let missing = [source("main", 1, "import absent.name;")];
     assert_eq!(error(&missing, "main"), "B0001");
     assert_eq!(error(&missing, "../main"), "B0001");
     assert_eq!(error(&missing, "main//ignored"), "B0001");
@@ -143,10 +152,10 @@ fn rejects_ambiguous_or_missing_imports() {
 fn rejects_ambiguous_intermediate_module_paths() {
     for parent in ["define b = 1;", "theorem b {}"] {
         for import in [
-            "use a.b.c;",
-            "use a.b.c as C;",
-            "use a.b.c.x;",
-            "use a.b.c.(infixl 50 +);",
+            "import a.b.c;",
+            "import a.b.c as C;",
+            "import a.b.c.x;",
+            "import a.b.c.(infixl 50 +);",
         ] {
             for intermediate in [None, Some(source("a.b", 2, ""))] {
                 let mut sources = vec![
@@ -171,16 +180,20 @@ fn resolves_operator_imports_and_rejects_ambiguous_values() {
     let main = source(
         "main",
         2,
-        "use algebra.(prefix 70 -); use algebra.(infixl 50 -); \
+        "import algebra.(prefix 70 -); import algebra.(infixl 50 -); \
          theorem t { fix x : Set; then -x - x = x; }",
     );
     resolve_sources(&[library.clone(), main], &["main"]).unwrap();
-    let ambiguous = source("main", 2, "use algebra.(-); theorem t { then (-) = (-); }");
+    let ambiguous = source(
+        "main",
+        2,
+        "import algebra.(-); theorem t { then (-) = (-); }",
+    );
     assert_eq!(error(&[library.clone(), ambiguous], "main"), "B0018");
     let qualified = source(
         "main",
         2,
-        "use algebra; theorem t { then algebra.(prefix -) = algebra.(infix -); }",
+        "import algebra; theorem t { then algebra.(prefix -) = algebra.(infix -); }",
     );
     resolve_sources(&[library, qualified], &["main"]).unwrap();
 }
@@ -196,7 +209,7 @@ fn operator_imports_inherit_exported_precedence_and_associativity() {
         source(
             "main",
             2,
-            "use algebra.(+); use algebra.(^); theorem t { fix a, b, c, d; then a + b ^ c ^ d; }",
+            "import algebra.(+); import algebra.(^); theorem t { fix a, b, c, d; then a + b ^ c ^ d; }",
         ),
     ];
     let project = resolve_sources(&sources, &["main"]).unwrap();
@@ -239,7 +252,7 @@ fn operator_imports_can_override_fixity_and_alias_symbol() {
         source(
             "main",
             2,
-            "use algebra.(+) as infixr 20 ~; theorem t { fix a, b, c; then a ~ b ~ c; }",
+            "import algebra.(+) as infixr 20 ~; theorem t { fix a, b, c; then a ~ b ~ c; }",
         ),
     ];
     let project = resolve_sources(&sources, &["main"]).unwrap();
@@ -258,7 +271,7 @@ fn operator_imports_can_override_fixity_and_alias_symbol() {
         .iter()
         .find(|module| module.name == "main")
         .unwrap();
-    let Declaration::Use {
+    let Declaration::Import {
         operator: Some(import),
         ..
     } = &main.syntax.kind.declarations[0].kind
@@ -292,7 +305,7 @@ fn operator_imports_can_override_fixity_and_alias_symbol() {
     let unbound_original = source(
         "main",
         2,
-        "use algebra.(+) as infixr 20 ~; theorem t { then (+) = (+); }",
+        "import algebra.(+) as infixr 20 ~; theorem t { then (+) = (+); }",
     );
     assert_eq!(
         error(&[sources[0].clone(), unbound_original], "main"),
@@ -311,7 +324,7 @@ fn operator_override_changes_precedence_without_renaming() {
         source(
             "main",
             2,
-            "use algebra.(+) as infixl 50 +; use algebra.(*); \
+            "import algebra.(+) as infixl 50 +; import algebra.(*); \
              theorem t { fix a, b, c; then a + b * c; }",
         ),
     ];
@@ -342,7 +355,11 @@ fn unannotated_import_inherits_prefix_and_postfix_forms() {
             1,
             "axiom define prefix 70 ! : Set; axiom define postfix 80 ! : Set;",
         ),
-        source("main", 2, "use algebra.(!); theorem t { fix a; then !a!; }"),
+        source(
+            "main",
+            2,
+            "import algebra.(!); theorem t { fix a; then !a!; }",
+        ),
     ];
     let project = resolve_sources(&sources, &["main"]).unwrap();
     let main = project
@@ -372,7 +389,7 @@ fn operator_import_selectors_and_overrides_are_checked() {
     let selected = source(
         "main",
         2,
-        "use algebra.(infixl 199 -); theorem t { fix a, b, c; then a - b - c; }",
+        "import algebra.(infixl 199 -); theorem t { fix a, b, c; then a - b - c; }",
     );
     let project = resolve_sources(&[library.clone(), selected], &["main"]).unwrap();
     let main = project
@@ -392,14 +409,14 @@ fn operator_import_selectors_and_overrides_are_checked() {
             if matches!(right.kind, Expression::Infix { .. })
     ));
 
-    let ambiguous = source("main", 2, "use algebra.(-) as infixl 50 ~;");
+    let ambiguous = source("main", 2, "import algebra.(-) as infixl 50 ~;");
     assert_eq!(error(&[library.clone(), ambiguous], "main"), "B0018");
-    let wrong_form = source("main", 2, "use algebra.(prefix -) as infixl 50 ~;");
+    let wrong_form = source("main", 2, "import algebra.(prefix -) as infixl 50 ~;");
     assert_eq!(error(&[library.clone(), wrong_form], "main"), "B0018");
     let valid = source(
         "main",
         2,
-        "use algebra.(infix -) as infixl 50 ~; theorem t { fix a, b; then a ~ b; }",
+        "import algebra.(infix -) as infixl 50 ~; theorem t { fix a, b; then a ~ b; }",
     );
     resolve_sources(&[library, valid], &["main"]).unwrap();
 }
@@ -410,7 +427,7 @@ fn imported_fixities_are_local_to_later_source_and_module_cycles_are_rejected() 
     let early = source(
         "main",
         2,
-        "theorem t { fix a, b; then a + b; } use algebra.(+);",
+        "theorem t { fix a, b; then a + b; } import algebra.(+);",
     );
     let diagnostics = resolve_sources(&[library.clone(), early], &["main"]).unwrap_err();
     assert_eq!(diagnostics[0].code, "PARSE");
@@ -418,13 +435,13 @@ fn imported_fixities_are_local_to_later_source_and_module_cycles_are_rejected() 
     let only_module = source(
         "main",
         2,
-        "use algebra; theorem t { fix a, b; then a + b; }",
+        "import algebra; theorem t { fix a, b; then a + b; }",
     );
     assert_eq!(error(&[library, only_module], "main"), "PARSE");
 
     let cycle = [
-        source("a", 1, "use b.(+); axiom define infixl * : Set;"),
-        source("b", 2, "use a.(*); axiom define infixl + : Set;"),
+        source("a", 1, "import b.(+); axiom define infixl * : Set;"),
+        source("b", 2, "import a.(*); axiom define infixl + : Set;"),
     ];
     assert_eq!(error(&cycle, "a"), "B0023");
 }
@@ -440,7 +457,7 @@ fn juxtaposition_resolves_to_in_scope_infix_multiplication() {
         source(
             "main",
             2,
-            "use algebra.(*); theorem t { fix a, b; then a b; }",
+            "import algebra.(*); theorem t { fix a, b; then a b; }",
         ),
     ];
     let project = resolve_sources(&sources, &["main"]).unwrap();
@@ -594,7 +611,7 @@ fn checks_forward_references_and_cycles() {
         "corollary c {} proof { then true by later; } theorem later { then true; }",
     )];
     assert_eq!(error(&corollary, "main"), "B0024");
-    let module_cycle = [source("a", 1, "use b;"), source("b", 2, "use a;")];
+    let module_cycle = [source("a", 1, "import b;"), source("b", 2, "import a;")];
     assert_eq!(error(&module_cycle, "a"), "B0023");
 }
 
@@ -627,7 +644,7 @@ fn records_imports_and_dependencies_of_deferred_proof_members() {
         source(
             "main",
             2,
-            "use lib.value; theorem t {} proof { then true by value.fact; }",
+            "import lib.value; theorem t {} proof { then true by value.fact; }",
         ),
     ];
     let project = resolve_sources(&sources, &["main"]).unwrap();
@@ -656,7 +673,7 @@ fn resolves_definition_labels_and_qualified_deferred_members() {
         source(
             "main",
             2,
-            "use lib; use lib.value_fact; theorem t {} proof { then true by value_fact, lib.value.fact; }",
+            "import lib; import lib.value_fact; theorem t {} proof { then true by value_fact, lib.value.fact; }",
         ),
     ];
     let project = resolve_sources(&sources, &["main"]).unwrap();
@@ -688,7 +705,7 @@ fn resolves_structure_labels_and_structure_proof_sources() {
         source(
             "main",
             2,
-            "use lib; use lib.G; theorem t {} proof { then true by G, lib.G; }",
+            "import lib; import lib.G; theorem t {} proof { then true by G, lib.G; }",
         ),
     ];
     let project = resolve_sources(&sources, &["main"]).unwrap();
@@ -738,7 +755,7 @@ fn checks_cross_module_standalone_corollary_order() {
         source(
             "main",
             2,
-            "use lib; proof lib.c { then true by lib.later; }",
+            "import lib; proof lib.c { then true by lib.later; }",
         ),
     ];
     assert_eq!(error(&sources, "main"), "B0024");
@@ -747,17 +764,17 @@ fn checks_cross_module_standalone_corollary_order() {
         source(
             "main",
             2,
-            "use lib; theorem later {} proof lib.c { then true by later; }",
+            "import lib; theorem later {} proof lib.c { then true by later; }",
         ),
     ];
     assert_eq!(error(&newer_module, "main"), "B0024");
     let dependency = [
         source("base", 1, "theorem earlier {}"),
-        source("lib", 2, "use base; corollary c {}"),
+        source("lib", 2, "import base; corollary c {}"),
         source(
             "main",
             3,
-            "use lib; use base; proof lib.c { then true by base.earlier; }",
+            "import lib; import base; proof lib.c { then true by base.earlier; }",
         ),
     ];
     resolve_sources(&dependency, &["main"]).unwrap();
@@ -788,7 +805,7 @@ fn corollary_structure_sources_must_precede_the_result() {
         source(
             "main",
             2,
-            "use lib; axiom define Kind : Set; define G : Kind {} proof lib.c { then true by G; }",
+            "import lib; axiom define Kind : Set; define G : Kind {} proof lib.c { then true by G; }",
         ),
     ];
     assert_eq!(error(&other_module, "main"), "B0024");
@@ -798,7 +815,7 @@ fn corollary_structure_sources_must_precede_the_result() {
             1,
             "axiom define Kind : Set; corollary c {} define G : Kind {}",
         ),
-        source("main", 2, "use lib; proof lib.c { then true by lib.G; }"),
+        source("main", 2, "import lib; proof lib.c { then true by lib.G; }"),
     ];
     assert_eq!(error(&qualified_later, "main"), "B0024");
     let qualified_earlier = [
@@ -807,7 +824,7 @@ fn corollary_structure_sources_must_precede_the_result() {
             1,
             "axiom define Kind : Set; define G : Kind {} corollary c {}",
         ),
-        source("main", 2, "use lib; proof lib.c { then true by lib.G; }"),
+        source("main", 2, "import lib; proof lib.c { then true by lib.G; }"),
     ];
     resolve_sources(&qualified_earlier, &["main"]).unwrap();
 }
@@ -825,7 +842,7 @@ fn rejects_invalid_deferred_members_and_ambiguous_proof_roots() {
         source(
             "main",
             2,
-            "use lib; define lib = 1; theorem t {} proof { then true by lib.fact; }",
+            "import lib; define lib = 1; theorem t {} proof { then true by lib.fact; }",
         ),
     ];
     assert_eq!(error(&sources, "main"), "B0003");
@@ -863,7 +880,7 @@ fn loads_module_files_from_an_explicit_root() {
     .unwrap();
     fs::write(
         root.join("main.brk"),
-        "use math.algebra; use math.algebra.(^); \
+        "import math.algebra; import math.algebra.(^); \
          theorem t { fix a, b, c; then a ^ b ^ c = math.one; }",
     )
     .unwrap();

@@ -26,7 +26,7 @@ pub struct AstFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Declaration {
-    Use {
+    Import {
         path: Vec<String>,
         alias: Option<String>,
         operator: Option<Node<OperatorImport>>,

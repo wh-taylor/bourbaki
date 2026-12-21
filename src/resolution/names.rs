@@ -138,7 +138,7 @@ impl Resolver<'_> {
                     self.insert(name, target.clone(), &inner.span)?;
                     self.bindings.insert(inner.id, target);
                 }
-                Declaration::Use { operator, .. } => match &self.module.imports[&inner.id] {
+                Declaration::Import { operator, .. } => match &self.module.imports[&inner.id] {
                     Import::Symbols(symbols) => {
                         for (name, symbol) in symbols {
                             self.insert(name, symbol.clone(), &inner.span)?;
@@ -201,7 +201,7 @@ impl Resolver<'_> {
             self.corollary_order = None;
             self.corollary_dependencies.clear();
             match &declaration.kind {
-                Declaration::Use { .. } => {}
+                Declaration::Import { .. } => {}
                 Declaration::Define {
                     symbols,
                     condition,

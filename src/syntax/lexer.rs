@@ -163,7 +163,7 @@ impl Lexer {
 
         let length = self.index - start_index;
         let kind = match value.as_str() {
-            "use" => TokenKind::Use,
+            "import" => TokenKind::Import,
             "infix" => TokenKind::Infix,
             "infixl" => TokenKind::Infixl,
             "infixr" => TokenKind::Infixr,
@@ -605,6 +605,20 @@ mod tests {
                 TokenKind::Eof,
             ]
         );
+    }
+
+    #[test]
+    fn import_is_reserved_and_use_is_an_identifier() {
+        assert_eq!(
+            kinds("import use `use`"),
+            vec![
+                TokenKind::Import,
+                TokenKind::Identifier("use".to_owned()),
+                TokenKind::Operator("use".to_owned()),
+                TokenKind::Eof,
+            ]
+        );
+        assert!(Lexer::lex("`import`", FileID(7)).is_err());
     }
 
     #[test]

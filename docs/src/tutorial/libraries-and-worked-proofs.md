@@ -11,13 +11,13 @@ set_theory.brk
 set_theory/subset.brk
 ```
 
-Use declarations import a module or a final declaration:
+Import declarations bring a module or a final declaration into scope:
 
 ```brk
-use set_theory;
-use set_theory.subset;
-use set_theory.subset.subset_transitivity;
-use set_theory.subset.subset_transitivity as transitivity;
+import set_theory;
+import set_theory.subset;
+import set_theory.subset.subset_transitivity;
+import set_theory.subset.subset_transitivity as transitivity;
 ```
 
 Every declaration is importable. Bourbaki does not have private declarations or Rust-style `crate`, `super`, or `self` paths.
@@ -25,7 +25,7 @@ Every declaration is importable. Bourbaki does not have private declarations or 
 ## Module Alias Example
 
 ```brk
-use set_theory.subset as subsets;
+import set_theory.subset as subsets;
 then subsets.subset_transitivity;
 ```
 

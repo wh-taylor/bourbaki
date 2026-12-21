@@ -24,7 +24,7 @@ pub enum TokenKind {
     Number(String),
 
     // Keywords
-    Use,
+    Import,
     Infix, // non-associative operators, requires parentheses
     Infixl,
     Infixr,
