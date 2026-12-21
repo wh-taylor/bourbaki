@@ -263,13 +263,7 @@ impl Parser {
                     return Err(self.unexpected("an operator fixity"));
                 }
                 let fixity = self.parse_fixity()?;
-                let name = self
-                    .current_operator()
-                    .ok_or_else(|| self.unexpected("an operator"))?;
-                if Self::builtin_fixity(&name).is_some() {
-                    return Err(self.operator_error(ParseErrorKind::BuiltinOperatorRebinding(name)));
-                }
-                let end = self.advance();
+                let (name, end) = self.parse_introduced_operator()?;
                 Some(self.node(
                     span_between(&start, &end.position),
                     OperatorAlias {
@@ -718,17 +712,24 @@ impl Parser {
                 associativity: Associativity::Non,
             }
         };
-        let Some(operator) = self.current_operator() else {
-            return Err(self.unexpected("an identifier or operator"));
-        };
-        if Self::builtin_fixity(&operator).is_some() {
-            return Err(self.operator_error(ParseErrorKind::BuiltinOperatorRebinding(operator)));
-        }
-        let end = self.advance();
+        let (operator, end) = self.parse_introduced_operator()?;
         Ok(self.node(
             span_between(&start, &end.position),
             IntroducedSymbol::Operator { operator, fixity },
         ))
+    }
+
+    fn parse_introduced_operator(&mut self) -> Result<(String, Token), ParseError> {
+        self.expect_kind(TokenKind::LParen, "'('")?;
+        let operator = self
+            .current_operator()
+            .ok_or_else(|| self.unexpected("an operator"))?;
+        if Self::builtin_fixity(&operator).is_some() {
+            return Err(self.operator_error(ParseErrorKind::BuiltinOperatorRebinding(operator)));
+        }
+        self.advance();
+        let end = self.expect_kind(TokenKind::RParen, "')'")?;
+        Ok((operator, end))
     }
 
     fn parse_fixity(&mut self) -> Result<Fixity, ParseError> {
@@ -1770,10 +1771,34 @@ mod tests {
     }
 
     #[test]
+    fn operator_introductions_require_parentheses() {
+        let source = "define infixl 60 (+); define G : Group[(*)] { then a * b; }";
+        let parsed = file(source);
+        let Declaration::Define { symbols, .. } = &parsed.kind.declarations[0].kind else {
+            panic!("expected definition");
+        };
+        let span = &symbols[0].span;
+        assert_eq!(
+            &source[span.start_char as usize..span.end_char as usize],
+            "infixl 60 (+)"
+        );
+        file("define (+); theorem t { then a + b; }");
+        file("theorem t {} proof { fix infix 50 (`subset`); then a `subset` b; }");
+        for source in [
+            "define +;",
+            "theorem t { fix infix +; }",
+            "define G : Group[*] {}",
+            "import algebra.(+) as infixl 50 +;",
+        ] {
+            assert!(parser(source).parse_file_complete().is_err(), "{source}");
+        }
+    }
+
+    #[test]
     fn parses_declaration_forms_and_independent_proofs() {
         let source = r#"
             import algebra.groups as Groups;
-            define G : Group[infixl 50 *] {
+            define G : Group[infixl 50 (*)] {
                 then a * b = c;
             }
             define x, y : A with P[x, y] as fact by lib.first, second;
@@ -1851,9 +1876,9 @@ mod tests {
             )]))
             .parse_file_complete()
             .unwrap();
-        file("import algebra.(+) as infixl 50 +; theorem t {} proof { then a + b; }");
+        file("import algebra.(+) as infixl 50 (+); theorem t {} proof { then a + b; }");
         file(
-            "import algebra.(prefix -) as prefix 70 -; import algebra.(infix -) as infixl 50 -; \
+            "import algebra.(prefix -) as prefix 70 (-); import algebra.(infix -) as infixl 50 (-); \
               theorem t {} proof { then -a - b; }",
         );
         file("import algebra.(+); theorem t {} proof { then algebra.(+); }");
@@ -1864,7 +1889,10 @@ mod tests {
                 .kind,
             ParseErrorKind::MissingFixity(ref op) if op == "+"
         ));
-        for source in ["import algebra.(+);", "import algebra.(+) as infixl 50 +;"] {
+        for source in [
+            "import algebra.(+);",
+            "import algebra.(+) as infixl 50 (+);",
+        ] {
             assert!(matches!(
                 parser(source)
                     .with_imported_fixities(HashMap::new())
@@ -1983,7 +2011,7 @@ mod tests {
 
     #[test]
     fn supports_infix_constraints_on_operator_symbols() {
-        let file = file("theorem t {} proof { let infixl + : Operation with a + b = c; }");
+        let file = file("theorem t {} proof { let infixl (+) : Operation with a + b = c; }");
         let Declaration::Theorem {
             proof: Some(proof), ..
         } = &file.kind.declarations[0].kind
@@ -2010,7 +2038,7 @@ mod tests {
     fn parses_quantified_operators_and_preserves_unique_groups() {
         let file = file(
             "theorem t {} proof { \
-             then forall x, infixl + { x + x = x }; \
+             then forall x, infixl (+) { x + x = x }; \
              then exists! x, y { x = y }; }",
         );
         let Declaration::Theorem {
@@ -2043,7 +2071,7 @@ mod tests {
                 }, ..
             } if symbols.len() == 2
         ));
-        let error = parser("theorem t {} proof { then forall infix + { a + b }; then a + b; }")
+        let error = parser("theorem t {} proof { then forall infix (+) { a + b }; then a + b; }")
             .parse_file_complete()
             .unwrap_err();
         assert!(matches!(error.kind, ParseErrorKind::MissingFixity(ref op) if op == "+"));
@@ -2080,8 +2108,8 @@ mod tests {
             Expression::Quantified { quantifier: Quantifier::ExistsUnique, symbols, .. }
                 if symbols.len() == 2
         ));
-        file("theorem t {} proof { then forall infixl +. a + b; }");
-        let error = parser("theorem t {} proof { then forall infix +. a + b; then a + b; }")
+        file("theorem t {} proof { then forall infixl (+). a + b; }");
+        let error = parser("theorem t {} proof { then forall infix (+). a + b; then a + b; }")
             .parse_file_complete()
             .unwrap_err();
         assert!(matches!(error.kind, ParseErrorKind::MissingFixity(ref op) if op == "+"));
@@ -2183,9 +2211,9 @@ mod tests {
     #[test]
     fn proofs_do_not_inherit_fixities_from_signatures_or_other_declarations() {
         for source in [
-            "theorem t { fix infix +; then a + b; } proof { then a + b; }",
-            "theorem t { fix infix +; then a + b; } proof t { then a + b; }",
-            "define G : Group[infix +] {} theorem t {} proof { then a + b; }",
+            "theorem t { fix infix (+); then a + b; } proof { then a + b; }",
+            "theorem t { fix infix (+); then a + b; } proof t { then a + b; }",
+            "define G : Group[infix (+)] {} theorem t {} proof { then a + b; }",
         ] {
             let error = parser(source).parse_file_complete().unwrap_err();
             assert!(
@@ -2194,9 +2222,9 @@ mod tests {
             );
         }
         file(
-            "theorem t { fix infix +; then a + b; } \
-             proof { fix infix +; then a + b; } \
-             proof t { fix infix +; then a + b; }",
+            "theorem t { fix infix (+); then a + b; } \
+             proof { fix infix (+); then a + b; } \
+             proof t { fix infix (+); then a + b; }",
         );
     }
 
@@ -2204,7 +2232,7 @@ mod tests {
     fn top_level_operator_fixities_apply_to_later_declarations() {
         for prefix in ["", "axiom "] {
             let source = format!(
-                "{prefix}define infixr 55 ^ : Set; \
+                "{prefix}define infixr 55 (^) : Set; \
                  theorem t {{ then a ^ b ^ c; }} proof {{ then a ^ b; }} \
                  proof t {{ then a ^ b; }}"
             );
@@ -2225,7 +2253,7 @@ mod tests {
             ));
         }
 
-        let early = "theorem t { then a + b; } axiom define infixl + : Set;";
+        let early = "theorem t { then a + b; } axiom define infixl (+) : Set;";
         assert!(matches!(
             parser(early).parse_file_complete().unwrap_err().kind,
             ParseErrorKind::MissingFixity(ref op) if op == "+"
@@ -2236,7 +2264,7 @@ mod tests {
     fn top_level_structure_operator_does_not_export_parameter_fixities() {
         for prefix in ["", "axiom "] {
             let source = format!(
-                "{prefix}define infixl 40 ~ : Group[infixl 70 ^] \
+                "{prefix}define infixl 40 (~) : Group[infixl 70 (^)] \
                  {{ then a ~ b; then a ^ b; }} theorem t {{ then a ~ b; }}"
             );
             file(&source);
@@ -2251,8 +2279,8 @@ mod tests {
     #[test]
     fn top_level_fixities_shadow_and_conflict_by_scope() {
         let parsed = file(
-            "axiom define infixl + : Set; \
-             theorem t { fix infixr +; then a + b + c; } \
+            "axiom define infixl (+) : Set; \
+             theorem t { fix infixr (+); then a + b + c; } \
              theorem u { then a + b + c; }",
         );
         let Declaration::Theorem {
@@ -2284,10 +2312,10 @@ mod tests {
             } if matches!(left.kind, Expression::Infix { .. })
         ));
         for source in [
-            "axiom define infixl + : Set; define infixr + : Set;",
-            "axiom define infixl + : Set; define postfix + : Set;",
-            "import algebra.(+) as infixl 50 +; define infixl + : Set;",
-            "define infixl + : Set; import algebra.(+) as infixl 50 +;",
+            "axiom define infixl (+) : Set; define infixr (+) : Set;",
+            "axiom define infixl (+) : Set; define postfix (+) : Set;",
+            "import algebra.(+) as infixl 50 (+); define infixl (+) : Set;",
+            "define infixl (+) : Set; import algebra.(+) as infixl 50 (+);",
         ] {
             assert!(matches!(
                 parser(source).parse_file_complete().unwrap_err().kind,
@@ -2300,22 +2328,22 @@ mod tests {
     fn introduced_fixities_are_scoped_and_available_in_conditions() {
         file(
             "theorem t {} proof { \
-             fix infixl * with a * b = c; \
-             fix infixr * { then a * b * c = d; } \
+             fix infixl (*) with a * b = c; \
+             fix infixr (*) { then a * b * c = d; } \
              then a * b * c = d; }",
         );
         for source in [
-            "theorem t {} proof { fix infix * {} then a * b; }",
-            "theorem t {} proof { suppose true { let infix *; } then a * b; }",
+            "theorem t {} proof { fix infix (*) {} then a * b; }",
+            "theorem t {} proof { suppose true { let infix (*); } then a * b; }",
         ] {
             let error = parser(source).parse_file_complete().unwrap_err();
             assert!(matches!(error.kind, ParseErrorKind::MissingFixity(ref op) if op == "*"));
         }
-        let error = parser("theorem t {} proof { fix infix *; let postfix *; }")
+        let error = parser("theorem t {} proof { fix infix (*); let postfix (*); }")
             .parse_file_complete()
             .unwrap_err();
         assert!(matches!(error.kind, ParseErrorKind::DuplicateFixity(ref op) if op == "*"));
-        let mut parser = parser("theorem t {} proof { fix infix * with a * ; }");
+        let mut parser = parser("theorem t {} proof { fix infix (*) with a * ; }");
         assert!(parser.parse_file_complete().is_err());
         assert!(parser.lookup_prefix_fixity("*").is_none());
         assert!(parser.lookup_trailing_fixity("*").is_none());
@@ -2325,9 +2353,9 @@ mod tests {
     fn supports_prefix_and_infix_forms_of_one_operator() {
         let file = file(
             "theorem t {} proof { \
-             fix prefix 70 -, infixl 50 -; \
+             fix prefix 70 (-), infixl 50 (-); \
              then -a - b; then a - -b; \
-             fix infixr 50 - { then -a - b - c; } \
+             fix infixr 50 (-) { then -a - b - c; } \
              then a - b - c; }",
         );
         let Declaration::Theorem {
@@ -2371,7 +2399,7 @@ mod tests {
                 }, ..
             } if matches!(&left.kind, Expression::Infix { associativity: Associativity::Left, .. })
         ));
-        parser("theorem t {} proof { then forall prefix -, infixl -. -a - b; }")
+        parser("theorem t {} proof { then forall prefix (-), infixl (-). -a - b; }")
             .parse_file_complete()
             .unwrap();
     }
@@ -2380,14 +2408,14 @@ mod tests {
     fn scoped_trailing_fixities_shadow_without_affecting_prefix() {
         file(
             "theorem t {} proof { \
-             fix prefix 70 !, infixl 50 !; \
-             fix postfix 80 ! { then !a !; } \
+             fix prefix 70 (!), infixl 50 (!); \
+             fix postfix 80 (!) { then !a !; } \
              then !a ! b; }",
         );
         file(
             "theorem t {} proof { \
-             fix prefix 70 !, postfix 80 !; \
-             fix infixl 50 ! { then !a ! b; } \
+             fix prefix 70 (!), postfix 80 (!); \
+             fix infixl 50 (!) { then !a ! b; } \
              then !a !; }",
         );
     }
@@ -2395,10 +2423,10 @@ mod tests {
     #[test]
     fn rejects_conflicting_trailing_fixities_and_duplicate_forms() {
         for source in [
-            "theorem t {} proof { fix infix !, postfix !; }",
-            "theorem t {} proof { fix postfix !; fix infix !; }",
-            "theorem t {} proof { fix prefix !, prefix !; }",
-            "theorem t {} proof { fix infixl !; fix infixr !; }",
+            "theorem t {} proof { fix infix (!), postfix (!); }",
+            "theorem t {} proof { fix postfix (!); fix infix (!); }",
+            "theorem t {} proof { fix prefix (!), prefix (!); }",
+            "theorem t {} proof { fix infixl (!); fix infixr (!); }",
         ] {
             assert!(
                 matches!(
@@ -2454,10 +2482,10 @@ mod tests {
             ));
         }
         file(
-            "theorem t {} proof { fix prefix -, infixl - : Operation; \
+            "theorem t {} proof { fix prefix (-), infixl (-) : Operation; \
              then f[(prefix -), (infix -)]; then g.(postfix -); }",
         );
-        let file = file("theorem t {} proof { fix prefix -, infixl - : Operation; }");
+        let file = file("theorem t {} proof { fix prefix (-), infixl (-) : Operation; }");
         let Declaration::Theorem {
             proof: Some(proof), ..
         } = &file.kind.declarations[0].kind
@@ -2477,7 +2505,7 @@ mod tests {
                     if operator == "-" && *form == expected
             ));
         }
-        for source in ["(prefix)", "(infix 50 -)", "(infixl -)", "f[prefix -]"] {
+        for source in ["(prefix)", "(infix 50 -)", "(infixl -)", "f[prefix (-)]"] {
             assert!(
                 parser(source).parse_expression_complete().is_err(),
                 "{source}"
@@ -2489,7 +2517,7 @@ mod tests {
     fn rejects_typed_parameters_and_fixity_introductions_in_applications() {
         for source in [
             "define G : Group[x : A] {}",
-            "theorem t {} proof { then f[infix +]; }",
+            "theorem t {} proof { then f[infix (+)]; }",
             "theorem t {} proof { then f[+]; }",
             "theorem t {} proof { then f[]; }",
         ] {
@@ -2500,11 +2528,11 @@ mod tests {
 
     #[test]
     fn validates_fixity_precedence_in_all_introduction_positions() {
-        file("define G : Group[infixl 1 +, postfix 199 !] {}");
+        file("define G : Group[infixl 1 (+), postfix 199 (!)] {}");
         for source in [
-            "define G : Group[infix 0 +] {}",
-            "define G : Group[infix 200 +] {}",
-            "theorem t {} proof { fix prefix 2.5 !; }",
+            "define G : Group[infix 0 (+)] {}",
+            "define G : Group[infix 200 (+)] {}",
+            "theorem t {} proof { fix prefix 2.5 (!); }",
         ] {
             assert!(
                 matches!(
@@ -2540,7 +2568,7 @@ mod tests {
         ));
         assert!(parser("a := b").parse_expression_complete().is_err());
         assert!(matches!(
-            parser("theorem t {} proof { fix infix :=; }")
+            parser("theorem t {} proof { fix infix (:=); }")
                 .parse_file_complete()
                 .unwrap_err()
                 .kind,
@@ -2555,7 +2583,7 @@ mod tests {
     fn builtins_have_mathematical_precedence() {
         let file = file(
             "theorem t {} proof { \
-             fix infixl *; \
+             fix infixl (*); \
              then a * b = c; \
              then f : A -> B; \
              then a * b = c * d; }",
@@ -2598,7 +2626,7 @@ mod tests {
                 .kind,
             ParseErrorKind::InvalidOperatorUse(_)
         ));
-        let weak = parser("theorem t {} proof { fix infixl 10 +; then a + b = c; }")
+        let weak = parser("theorem t {} proof { fix infixl 10 (+); then a + b = c; }")
             .parse_file_complete()
             .unwrap();
         let Declaration::Theorem {
@@ -2621,7 +2649,7 @@ mod tests {
     fn builtins_cannot_be_rebound_but_remain_operator_values() {
         for operator in ["=", "!=", ":", "!:", "->"] {
             for form in ["", "prefix ", "infixl 60 ", "postfix "] {
-                let source = format!("theorem t {{}} proof {{ fix {form}{operator}; }}");
+                let source = format!("theorem t {{}} proof {{ fix {form}({operator}); }}");
                 assert!(
                     matches!(
                         parser(&source).parse_file_complete().unwrap_err().kind,
@@ -2635,10 +2663,10 @@ mod tests {
             file(&source);
         }
         for source in [
-            "define infixl =;",
-            "define G : Group[infixl =] {}",
-            "theorem t {} proof { suppose true { let infixl =; } }",
-            "theorem t {} proof { then forall infixl =. P; }",
+            "define infixl (=);",
+            "define G : Group[infixl (=)] {}",
+            "theorem t {} proof { suppose true { let infixl (=); } }",
+            "theorem t {} proof { then forall infixl (=). P; }",
         ] {
             assert!(
                 matches!(
@@ -2654,7 +2682,7 @@ mod tests {
     fn double_colon_is_a_normal_custom_operator() {
         let error = parser("a :: b").parse_expression_complete().unwrap_err();
         assert!(matches!(error.kind, ParseErrorKind::MissingFixity(ref op) if op == "::"));
-        let file = file("theorem t {} proof { fix infixl ::; then a :: b :: c; then f[(::)]; }");
+        let file = file("theorem t {} proof { fix infixl (::); then a :: b :: c; then f[(::)]; }");
         let Declaration::Theorem {
             proof: Some(proof), ..
         } = &file.kind.declarations[0].kind
@@ -2675,9 +2703,9 @@ mod tests {
     fn checks_operator_precedence_and_equal_precedence_associativity() {
         let file = file(
             "theorem t {} proof { \
-             let infixl 50 +, infixl 60 *; \
+             let infixl 50 (+), infixl 60 (*); \
              then a + b * c + d; \
-             let infixr 40 ^; then a ^ b ^ c; }",
+             let infixr 40 (^); then a ^ b ^ c; }",
         );
         let Declaration::Theorem {
             proof: Some(proof), ..
@@ -2701,9 +2729,9 @@ mod tests {
             } if operator == "^" && matches!(&right.kind, Expression::Infix { operator, .. } if operator == "^")
         ));
         for source in [
-            "theorem t {} proof { let infixl 50 +, infixr 50 ^; then a + b ^ c; }",
-            "theorem t {} proof { let infixl 50 +, infixr 50 ^; then a ^ b + c; }",
-            "theorem t {} proof { let infix 50 ~~, infixr 50 ^; then a ^ b ~~ c; }",
+            "theorem t {} proof { let infixl 50 (+), infixr 50 (^); then a + b ^ c; }",
+            "theorem t {} proof { let infixl 50 (+), infixr 50 (^); then a ^ b + c; }",
+            "theorem t {} proof { let infix 50 (~~), infixr 50 (^); then a ^ b ~~ c; }",
             "theorem t {} proof { then a = b = c; }",
         ] {
             assert!(
@@ -2714,7 +2742,7 @@ mod tests {
                 "{source}"
             );
         }
-        parser("theorem t {} proof { let infixl 50 +, infixr 50 ^; then a + (b ^ c); }")
+        parser("theorem t {} proof { let infixl 50 (+), infixr 50 (^); then a + (b ^ c); }")
             .parse_file_complete()
             .unwrap();
     }
@@ -2722,11 +2750,11 @@ mod tests {
     #[test]
     fn parses_postfix_prefix_and_rejects_postfix_juxtaposition() {
         file(
-            "theorem t {} proof { let prefix 70 ~, postfix 80 !, infixl 50 +; \
+            "theorem t {} proof { let prefix 70 (~), postfix 80 (!), infixl 50 (+); \
              then ~a ! + 5; then (a !) b; }",
         );
         assert!(
-            parser("theorem t {} proof { let postfix !; then a ! b; }")
+            parser("theorem t {} proof { let postfix (!); then a ! b; }")
                 .parse_file_complete()
                 .is_err()
         );
@@ -2840,7 +2868,7 @@ mod tests {
                         "}".repeat(100)
                     ),
                     format!(
-                        "theorem t {{}} proof {{ fix infixl +; then {}x; }}",
+                        "theorem t {{}} proof {{ fix infixl (+); then {}x; }}",
                         "x + ".repeat(200)
                     ),
                 ] {

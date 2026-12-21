@@ -128,7 +128,7 @@ fn rejects_ambiguous_or_missing_imports() {
         for import in ["import a.b.(+);", "import a.b.(infixl 50 +);"] {
             let sources = [
                 source("a", 1, parent),
-                source("a.b", 2, "axiom define infixl + : Set;"),
+                source("a.b", 2, "axiom define infixl (+) : Set;"),
                 source("main", 3, import),
             ];
             assert_eq!(error(&sources, "main"), "B0003");
@@ -160,7 +160,7 @@ fn rejects_ambiguous_intermediate_module_paths() {
             for intermediate in [None, Some(source("a.b", 2, ""))] {
                 let mut sources = vec![
                     source("a", 1, parent),
-                    source("a.b.c", 3, "define x = 1; axiom define infixl + : Set;"),
+                    source("a.b.c", 3, "define x = 1; axiom define infixl (+) : Set;"),
                     source("main", 4, import),
                 ];
                 sources.extend(intermediate);
@@ -175,7 +175,7 @@ fn resolves_operator_imports_and_rejects_ambiguous_values() {
     let library = source(
         "algebra",
         1,
-        "axiom define prefix - : Set; axiom define infixl - : Set;",
+        "axiom define prefix (-) : Set; axiom define infixl (-) : Set;",
     );
     let main = source(
         "main",
@@ -203,7 +203,7 @@ fn resolves_operators_declared_earlier_in_the_same_module() {
     let sources = [source(
         "main",
         1,
-        "axiom define infixl 40 + : Set; axiom define infixr 70 ^ : Set; \
+        "axiom define infixl 40 (+) : Set; axiom define infixr 70 (^) : Set; \
          theorem t { fix a, b, c, d; then a + b ^ c ^ d; }",
     )];
     let project = resolve_sources(&sources, &["main"]).unwrap();
@@ -237,10 +237,34 @@ fn resolves_operators_declared_earlier_in_the_same_module() {
     let structure = [source(
         "main",
         1,
-        "axiom define Kind : Set; define infixl ~ : Kind {} \
+        "axiom define Kind : Set; define infixl (~) : Kind {} \
          theorem t { fix a, b; then a ~ b; }",
     )];
     resolve_sources(&structure, &["main"]).unwrap();
+}
+
+#[test]
+fn resolves_parenthesized_structure_operator_parameters() {
+    let sources = [source(
+        "main",
+        1,
+        "axiom define Group : Set; define G : Group[(*)] { fix a, b; then a * b; }",
+    )];
+    let project = resolve_sources(&sources, &["main"]).unwrap();
+    let module = &project.modules[0];
+    let Declaration::Structure {
+        parameters, body, ..
+    } = &module.syntax.kind.declarations[1].kind
+    else {
+        panic!("expected structure");
+    };
+    let Statement::Then { proposition, .. } = &body[1].kind else {
+        panic!("expected conclusion");
+    };
+    assert!(module.references.iter().any(|reference| {
+        reference.node == proposition.id
+            && reference.target == Target::Symbol(module.bindings[&parameters[0].id].clone())
+    }));
 }
 
 #[test]
@@ -249,7 +273,7 @@ fn operator_imports_inherit_exported_precedence_and_associativity() {
         source(
             "algebra",
             1,
-            "axiom define infixl 30 + : Set; axiom define infixr 70 ^ : Set;",
+            "axiom define infixl 30 (+) : Set; axiom define infixr 70 (^) : Set;",
         ),
         source(
             "main",
@@ -293,11 +317,11 @@ fn operator_imports_inherit_exported_precedence_and_associativity() {
 #[test]
 fn operator_imports_can_override_fixity_and_alias_symbol() {
     let sources = [
-        source("algebra", 1, "axiom define infixl 80 + : Set;"),
+        source("algebra", 1, "axiom define infixl 80 (+) : Set;"),
         source(
             "main",
             2,
-            "import algebra.(+) as infixr 20 ~; theorem t { fix a, b, c; then a ~ b ~ c; }",
+            "import algebra.(+) as infixr 20 (~); theorem t { fix a, b, c; then a ~ b ~ c; }",
         ),
     ];
     let project = resolve_sources(&sources, &["main"]).unwrap();
@@ -350,7 +374,7 @@ fn operator_imports_can_override_fixity_and_alias_symbol() {
     let unbound_original = source(
         "main",
         2,
-        "import algebra.(+) as infixr 20 ~; theorem t { then (+) = (+); }",
+        "import algebra.(+) as infixr 20 (~); theorem t { then (+) = (+); }",
     );
     assert_eq!(
         error(&[sources[0].clone(), unbound_original], "main"),
@@ -364,12 +388,12 @@ fn operator_override_changes_precedence_without_renaming() {
         source(
             "algebra",
             1,
-            "axiom define infixl 80 + : Set; axiom define infixl 60 * : Set;",
+            "axiom define infixl 80 (+) : Set; axiom define infixl 60 (*) : Set;",
         ),
         source(
             "main",
             2,
-            "import algebra.(+) as infixl 50 +; import algebra.(*); \
+            "import algebra.(+) as infixl 50 (+); import algebra.(*); \
              theorem t { fix a, b, c; then a + b * c; }",
         ),
     ];
@@ -398,7 +422,7 @@ fn unannotated_import_inherits_prefix_and_postfix_forms() {
         source(
             "algebra",
             1,
-            "axiom define prefix 70 ! : Set; axiom define postfix 80 ! : Set;",
+            "axiom define prefix 70 (!) : Set; axiom define postfix 80 (!) : Set;",
         ),
         source(
             "main",
@@ -429,7 +453,7 @@ fn operator_import_selectors_and_overrides_are_checked() {
     let library = source(
         "algebra",
         1,
-        "axiom define prefix 70 - : Set; axiom define infixr 30 - : Set;",
+        "axiom define prefix 70 (-) : Set; axiom define infixr 30 (-) : Set;",
     );
     let selected = source(
         "main",
@@ -454,21 +478,21 @@ fn operator_import_selectors_and_overrides_are_checked() {
             if matches!(right.kind, Expression::Infix { .. })
     ));
 
-    let ambiguous = source("main", 2, "import algebra.(-) as infixl 50 ~;");
+    let ambiguous = source("main", 2, "import algebra.(-) as infixl 50 (~);");
     assert_eq!(error(&[library.clone(), ambiguous], "main"), "B0018");
-    let wrong_form = source("main", 2, "import algebra.(prefix -) as infixl 50 ~;");
+    let wrong_form = source("main", 2, "import algebra.(prefix -) as infixl 50 (~);");
     assert_eq!(error(&[library.clone(), wrong_form], "main"), "B0018");
     let valid = source(
         "main",
         2,
-        "import algebra.(infix -) as infixl 50 ~; theorem t { fix a, b; then a ~ b; }",
+        "import algebra.(infix -) as infixl 50 (~); theorem t { fix a, b; then a ~ b; }",
     );
     resolve_sources(&[library, valid], &["main"]).unwrap();
 }
 
 #[test]
 fn imported_fixities_are_local_to_later_source_and_module_cycles_are_rejected() {
-    let library = source("algebra", 1, "axiom define infixl 50 + : Set;");
+    let library = source("algebra", 1, "axiom define infixl 50 (+) : Set;");
     let early = source(
         "main",
         2,
@@ -485,8 +509,8 @@ fn imported_fixities_are_local_to_later_source_and_module_cycles_are_rejected() 
     assert_eq!(error(&[library, only_module], "main"), "PARSE");
 
     let cycle = [
-        source("a", 1, "import b.(+); axiom define infixl * : Set;"),
-        source("b", 2, "import a.(*); axiom define infixl + : Set;"),
+        source("a", 1, "import b.(+); axiom define infixl (*) : Set;"),
+        source("b", 2, "import a.(*); axiom define infixl (+) : Set;"),
     ];
     assert_eq!(error(&cycle, "a"), "B0023");
 }
@@ -497,7 +521,7 @@ fn juxtaposition_resolves_to_in_scope_infix_multiplication() {
         source(
             "algebra",
             1,
-            "axiom define prefix * : Set; axiom define infixl * : Set;",
+            "axiom define prefix (*) : Set; axiom define infixl (*) : Set;",
         ),
         source(
             "main",
@@ -537,7 +561,7 @@ fn juxtaposition_resolves_to_in_scope_infix_multiplication() {
     let local = [source(
         "main",
         1,
-        "axiom define infixl * : Set; theorem t { fix a, b; fix infixr *; then a b; }",
+        "axiom define infixl (*) : Set; theorem t { fix a, b; fix infixr (*); then a b; }",
     )];
     let project = resolve_sources(&local, &["main"]).unwrap();
     let main = &project.modules[0];
@@ -560,21 +584,21 @@ fn juxtaposition_resolves_to_in_scope_infix_multiplication() {
 fn juxtaposition_requires_infix_multiplication_and_tracks_dependencies() {
     for text in [
         "theorem t { fix a, b; then a b; }",
-        "axiom define prefix * : Set; theorem t { fix a, b; then a b; }",
-        "axiom define infixl * : Set; theorem t { fix a, b; fix postfix *; then a b; }",
+        "axiom define prefix (*) : Set; theorem t { fix a, b; then a b; }",
+        "axiom define infixl (*) : Set; theorem t { fix a, b; fix postfix (*); then a b; }",
     ] {
         assert_eq!(error(&[source("main", 1, text)], "main"), "B0018");
     }
     let undefined_operand = [source(
         "main",
         1,
-        "axiom define infixl * : Set; theorem t { fix a; then a missing; }",
+        "axiom define infixl (*) : Set; theorem t { fix a; then a missing; }",
     )];
     assert_eq!(error(&undefined_operand, "main"), "B0001");
     let recursive = [source(
         "main",
         1,
-        "axiom define a, b : Set; define infixl * = a b;",
+        "axiom define a, b : Set; define infixl (*) = a b;",
     )];
     assert_eq!(error(&recursive, "main"), "B0023");
 }
@@ -920,7 +944,7 @@ fn loads_module_files_from_an_explicit_root() {
     fs::write(root.join("math.brk"), "define one = 1;").unwrap();
     fs::write(
         root.join("math/algebra.brk"),
-        "define zero = 0; axiom define infixr 55 ^ : Set;",
+        "define zero = 0; axiom define infixr 55 (^) : Set;",
     )
     .unwrap();
     fs::write(

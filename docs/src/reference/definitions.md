@@ -58,7 +58,7 @@ An arrow denotes a total function in ZFC. Multiargument arrows reduce to tuple d
 ## Structures
 
 ```brk
-define G : Group[infixl 50 *] {
+define G : Group[infixl 50 (*)] {
     then G : Set;
     then (*) : (G, G) -> G;
     then forall a, b, c {

@@ -63,7 +63,7 @@ axiom ::= "axiom" (theorem | define)
 infixed_symbols ::= introduced_symbols [infix_operator expression]
 introduced_symbols ::= introduced_symbol ("," introduced_symbol)*
 introduced_symbol ::= identifier | [fixity_annotation] introduced_operator
-introduced_operator ::= operator
+introduced_operator ::= "(" operator ")"
 fixity_annotation ::= ("infix" | "infixl" | "infixr" | "prefix" | "postfix") [integer]
 operator_form ::= "prefix" | "infix" | "postfix"
 
@@ -95,7 +95,7 @@ set_list ::= "{" "}" | "{" expressions "}"
 tuple ::= "(" ")" | "(" expression "," ")" | "(" (expression ",")+ expression [","] ")"
 ```
 
-`symbolic_operator` excludes the exact reserved spellings `:=`, `=>`, `<=>`, and `|`; `introduced_operator` additionally excludes `=`, `!=`, `:`, `!:`, and `->`. `prefix_operator`, `infix_operator`, and `postfix_operator` are operators with the corresponding active fixity; their positions and grouping are resolved using precedence climbing. `=`, `!=`, `:`, and `!:` are built-in non-associative infix operators at precedence 20; `->` is a built-in right-associative infix operator at precedence 30. Their meanings and fixities cannot be rebound, but they may be used as operator values, such as `(=)` or `(infix ->)`. Other operators used in prefix, infix, or postfix position require a local fixity. Larger precedence values bind more tightly. `and` and `or` associate left, `=>` associates right, and `<=>` is non-associative; a chain of `<=>` needs parentheses. `=>` binds more tightly than `<=>`.
+`symbolic_operator` excludes the exact reserved spellings `:=`, `=>`, `<=>`, and `|`; an `introduced_operator` additionally excludes `=`, `!=`, `:`, `!:`, and `->` inside its parentheses. `prefix_operator`, `infix_operator`, and `postfix_operator` are operators with the corresponding active fixity; their positions and grouping are resolved using precedence climbing. `=`, `!=`, `:`, and `!:` are built-in non-associative infix operators at precedence 20; `->` is a built-in right-associative infix operator at precedence 30. Their meanings and fixities cannot be rebound, but they may be used as operator values, such as `(=)` or `(infix ->)`. Other operators used in prefix, infix, or postfix position require a local fixity. Larger precedence values bind more tightly. `and` and `or` associate left, `=>` associates right, and `<=>` is non-associative; a chain of `<=>` needs parentheses. `=>` binds more tightly than `<=>`.
 
 Application and member access are suffixes applied from left to right, so `a.b[c]` means `(a.b)[c]`. Set literals and builders are operator operands but not juxtaposition atoms; write `f ({x})` rather than `f {x}`. Similarly, juxtaposition after a postfix operator requires parentheses, as in `(a !) b`.
 
@@ -103,7 +103,7 @@ The body of a dot-form quantifier or lambda extends as far right as the enclosin
 
 For lambdas, the braced form takes precedence when a complete domain is followed by a braced body, preserving `lambda x : A.B { x }`. Otherwise, the first dot outside parentheses, brackets, and braces separates a dot-form lambda's domain from its body. Parenthesize dotted domains, as in `lambda x : (A.B). x`. Because decimals are single tokens, a numeric domain followed by a numeric body needs whitespace, as in `lambda x : 1. 5`.
 
-The lexer recognizes `exists!` and `let!` before scanning an identifier, including when another identifier character follows. Application arguments are nonempty; set literals may be empty; tuples may have zero or one element. Arguments, set elements, and tuple elements are expressions. Declaration brackets contain introduced symbols, not shared conditions. An application uses an operator value such as `f[(+)]` or `f[(infix +)]`, not an operator introduction such as `f[infix +]`.
+The lexer recognizes `exists!` and `let!` before scanning an identifier, including when another identifier character follows. Application arguments are nonempty; set literals may be empty; tuples may have zero or one element. Arguments, set elements, and tuple elements are expressions. Declaration brackets contain introduced symbols, not shared conditions. An application uses an operator value such as `f[(+)]` or `f[(infix +)]`, not an operator introduction such as `f[infix (+)]`.
 
 ## 2A. Lexical and AST Contract
 
@@ -111,7 +111,7 @@ The lexer skips comments. It emits `:` and the reserved spellings `:=`, `=>`, `<
 
 The parser produces a unified expression AST, with distinct declarations for uses, structures, definitions, theorems, standalone proofs, and axiom wrappers. Statements represent `suppose`, `fix`, `let`, `then`, and `sorry`; optional statement bodies distinguish scoped from flat introductions. `let!` retains a uniqueness marker, and `exists!` retains its grouped binders. Their uniqueness conditions are elaborated after name resolution.
 
-The parser represents a shared infix condition over multiple symbols with one right-hand side and combines it with `with`, using `true` when neither is present. Its meaning is the conjunction of the condition applied to each symbol; later elaboration must preserve binding hygiene and avoid duplicating the right-hand side in the representation. It lowers `not P` to `P => false`, grouped ordinary quantifiers to nested binders, and a multiargument application to an application to a tuple. It retains `P <=> Q` as a biconditional node to avoid exponential growth from repeatedly copying nested operands; its meaning is `(P => Q) and (Q => P)`. Introduced operator fixities are notation metadata; parenthesized operators denote values. The AST retains an explicit operator-value form when given, including for values generated from introduced operators.
+The parser represents a shared infix condition over multiple symbols with one right-hand side and combines it with `with`, using `true` when neither is present. Its meaning is the conjunction of the condition applied to each symbol; later elaboration must preserve binding hygiene and avoid duplicating the right-hand side in the representation. It lowers `not P` to `P => false`, grouped ordinary quantifiers to nested binders, and a multiargument application to an application to a tuple. It retains `P <=> Q` as a biconditional node to avoid exponential growth from repeatedly copying nested operands; its meaning is `(P => Q) and (Q => P)`. Introduced operator fixities are notation metadata; a parenthesized operator introduces a symbol in a declaration and denotes a value in an expression. The AST retains an explicit operator-value form when given, including for values generated from introduced operators.
 
 The parser reports `NestingLimitExceeded` for inputs exceeding its resource limits. It allows at most 56 active recursive parse entries and an expression-tree depth of 128; different constructs can consume these limits at different rates.
 
@@ -125,12 +125,12 @@ Equal-precedence infix operators associate left for `infixl` and right for `infi
 
 Using a custom operator without an active local fixity is an error. A fixity declared later in the block does not apply retroactively. A spelling may have one prefix and one infix or postfix form in a scope, but not both infix and postfix forms there. Duplicate forms are errors. Nested scopes may shadow either the prefix form or the infix/postfix form independently; an inner infix or postfix form hides the outer infix or postfix form. Custom fixity precedences are integers from 1 through 199, with a default of non-associative infix at precedence 50.
 
-The default custom precedence is higher than that of the built-ins: with `infixl *`, `a * b = c` groups as `(a * b) = c`. The arrow binds more tightly than membership, so `f : A -> B` groups as `f : (A -> B)`. A custom operator can deliberately be assigned a lower precedence.
+The default custom precedence is higher than that of the built-ins: with `infixl (*)`, `a * b = c` groups as `(a * b) = c`. The arrow binds more tightly than membership, so `f : A -> B` groups as `f : (A -> B)`. A custom operator can deliberately be assigned a lower precedence.
 
 The same spelling may denote distinct prefix and infix operators:
 
 ```brk
-fix prefix 70 -, infixl 50 -;
+fix prefix 70 (-), infixl 50 (-);
 then -a - b;
 then F[(prefix -), (infix -)];
 ```
@@ -140,22 +140,22 @@ then F[(prefix -), (infix -)];
 Bracket syntax denotes function application. A `fix`, `let`, or `let!` introduction may declare an operator, including a condition on it:
 
 ```brk
-fix infixl 50 *;
-fix infix 50 ~~ with P[(~~)];
-fix prefix 70 !;
-fix postfix 80 ?;
+fix infixl 50 (*);
+fix infix 50 (~~) with P[(~~)];
+fix prefix 70 (!);
+fix postfix 80 (?);
 ```
 
 An operator alias can be expressed by equality:
 
 ```brk
-let infixl * with (*) = G.(*);
+let infixl (*) with (*) = G.(*);
 ```
 
 Structure declaration parameters carry their fixities into the body:
 
 ```brk
-define G : Group[infixl 50 *] {
+define G : Group[infixl 50 (*)] {
     ...
 }
 ```
@@ -172,7 +172,7 @@ Bourbaki has lexical scope.
 * `import module.path.Name;` imports `Name` into the local scope.
 * `import module.path.Name as Alias;` imports `Name` under `Alias`.
 * `import module.path.(+);` imports an operator and its exported fixities.
-* `import module.path.(+) as infixl 50 +;` imports it with a local fixity override.
+* `import module.path.(+) as infixl 50 (+);` imports it with a local fixity override.
 * A theorem signature is a scope containing every signature premise and the goal.
 * Attached and standalone proofs start without the theorem signature's suppositions or fixities.
 * `suppose P { ... }` introduces $P$ only inside the block and adds $P => Q$ outside if $Q$ is proved.
@@ -545,8 +545,8 @@ import algebra.groups;
 import algebra.groups.Group;
 import algebra.groups.Group as AbstractGroup;
 import algebra.groups.(+);
-import algebra.groups.(*) as infixl 50 *;
-import algebra.groups.(infix -) as infixl 50 ~;
+import algebra.groups.(*) as infixl 50 (*);
+import algebra.groups.(infix -) as infixl 50 (~);
 ```
 
 `import module.path;` makes the module accessible through its dotted name. `import module.path.Name;` imports `Name` into the local scope. `as` renames the final module or declaration.
@@ -577,9 +577,9 @@ A named structure is not a proposition by itself. An application such as `S : Gr
 
 ### Bundled and unbundled forms
 
-* `let infixl 50 +; fix G; suppose G : Group[(+)];` introduces `+` and `G` first, then asserts the unbundled structure requirements for that operator.
+* `let infixl 50 (+); fix G; suppose G : Group[(+)];` introduces `+` and `G` first, then asserts the unbundled structure requirements for that operator.
 * `fix G; suppose G : Group;` bundles the operation and fields in `G`; its operation is referenced as `G.(*)`.
-* `let infixl 50 * with (*) = G.(*);` is a checked local alias for a bundled operation.
+* `let infixl 50 (*) with (*) = G.(*);` is a checked local alias for a bundled operation.
 
 ### Named axioms
 

@@ -100,16 +100,16 @@ The parser should use:
 Implement:
 
 ```brk
-let infixl 50 * with P[(*)];
-let infixr 50 ^ with P[(^)];
-let infix 50 ~~ with P[(~~)];
-let prefix 70 ! with P[(!)];
-let postfix 80 ? with P[(?)];
+let infixl 50 (*) with P[(*)];
+let infixr 50 (^) with P[(^)];
+let infix 50 (~~) with P[(~~)];
+let prefix 70 (!) with P[(!)];
+let postfix 80 (?) with P[(?)];
 ```
 
 Use `infixl` for left-associative operators, `infixr` for right-associative operators, and `infix` for non-associative operators.
 
-Fixities are local to declarations and statement blocks. Structure declaration parameters such as `define G : Group[infixl 50 *] { ... }` introduce fixities for the body; `fix`, `let`, `let!`, and quantifiers can also introduce operators. A structure application such as `Group[(*)]` uses an existing operator value and introduces no fixity. A spelling may have both a prefix and an infix or postfix form, but not infix and postfix in the same scope. Nested scopes may shadow the prefix and infix/postfix forms independently. Fixities do not escape their declaration or block. Operator imports install inherited fixities locally, or the fixity supplied in an `as` override; module imports do not install fixities. A custom operator used without an active fixity is an error. An unannotated introduced operator defaults to non-associative infix at precedence 50; an annotation without precedence defaults to 50.
+Fixities are lexical: module-level operator declarations apply from their declaration onward in that module. Structure declaration parameters such as `define G : Group[infixl 50 (*)] { ... }` introduce fixities for the body; `fix`, `let`, `let!`, and quantifiers can also introduce operators. A structure application such as `Group[(*)]` uses an existing operator value and introduces no fixity. A spelling may have both a prefix and an infix or postfix form, but not infix and postfix in the same scope. Nested scopes may shadow the prefix and infix/postfix forms independently, and nested fixities do not escape their scope. Operator imports install inherited fixities locally, or the fixity supplied in an `as` override; module imports do not install fixities. A custom operator used without an active fixity is an error. An unannotated introduced operator defaults to non-associative infix at precedence 50; an annotation without precedence defaults to 50.
 
 The built-in operators `=`, `!=`, `:`, `!:`, and `->` have fixed meanings and fixities and cannot be introduced or rebound. Comparisons use non-associative precedence 20; `->` uses right-associative precedence 30. They remain available as operator values.
 
@@ -150,7 +150,7 @@ Resolve external modules as follows:
 * `import algebra.groups.Group;` imports `Group` into the local scope;
 * `import algebra.groups.Group as G;` binds the imported declaration as `G`.
 * `import algebra.groups.(*);` imports an operator with its exported fixity;
-* `import algebra.groups.(*) as infixl 50 *;` overrides the imported fixity locally.
+* `import algebra.groups.(*) as infixl 50 (*);` overrides the imported fixity locally.
 
 The library exposes `resolution::resolve_sources` for named in-memory sources and `resolution::resolve_project` for a filesystem root and entry modules. These entry points load imported operator headers before parsing dependent expressions. `Parser::new` alone does not load modules and therefore cannot infer imported fixities. Resolved modules retain syntax, bindings, and references. Value-member references remain deferred for type-directed resolution; the resolver currently stops at the first diagnostic.
 
