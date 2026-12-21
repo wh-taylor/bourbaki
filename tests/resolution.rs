@@ -199,6 +199,51 @@ fn resolves_operator_imports_and_rejects_ambiguous_values() {
 }
 
 #[test]
+fn resolves_operators_declared_earlier_in_the_same_module() {
+    let sources = [source(
+        "main",
+        1,
+        "axiom define infixl 40 + : Set; axiom define infixr 70 ^ : Set; \
+         theorem t { fix a, b, c, d; then a + b ^ c ^ d; }",
+    )];
+    let project = resolve_sources(&sources, &["main"]).unwrap();
+    let module = &project.modules[0];
+    let Declaration::Axiom { declaration } = &module.syntax.kind.declarations[0].kind else {
+        panic!("expected axiom");
+    };
+    let Declaration::Define { symbols, .. } = &declaration.kind else {
+        panic!("expected definition");
+    };
+    let Declaration::Theorem { signature, .. } = &module.syntax.kind.declarations[2].kind else {
+        panic!("expected theorem");
+    };
+    let Statement::Then { proposition, .. } = &signature[1].kind else {
+        panic!("expected conclusion");
+    };
+    assert!(matches!(
+        &proposition.kind,
+        Expression::Infix { operator, right, .. }
+            if operator == "+" && matches!(
+                &right.kind,
+                Expression::Infix { operator, associativity: Associativity::Right, right, .. }
+                    if operator == "^" && matches!(right.kind, Expression::Infix { .. })
+            )
+    ));
+    assert!(module.references.iter().any(|reference| {
+        reference.node == proposition.id
+            && reference.target == Target::Symbol(module.bindings[&symbols[0].id].clone())
+    }));
+
+    let structure = [source(
+        "main",
+        1,
+        "axiom define Kind : Set; define infixl ~ : Kind {} \
+         theorem t { fix a, b; then a ~ b; }",
+    )];
+    resolve_sources(&structure, &["main"]).unwrap();
+}
+
+#[test]
 fn operator_imports_inherit_exported_precedence_and_associativity() {
     let sources = [
         source(

@@ -160,7 +160,7 @@ define G : Group[infixl 50 *] {
 }
 ```
 
-An introduced operator's fixity applies in its shared condition and `with` expression, and in its scoped body or the remainder of its enclosing scope for a flat introduction. Quantifier fixities are local to the quantifier body. Nested statement blocks may shadow fixities and do not export them. Neither attached nor standalone proofs inherit fixities from a theorem signature. An operator import introduces its inherited or overridden fixity from the import onward; importing a module alone does not.
+An introduced operator's fixity applies in its shared condition and `with` expression, and in its scoped body or the remainder of its enclosing scope for a flat introduction. An operator defined at module level, including as a structure, has its fixity from its declaration onward in that module. Quantifier fixities are local to the quantifier body. Nested statement blocks may shadow fixities and do not export them. Neither attached nor standalone proofs inherit fixities from a theorem signature. An operator import introduces its inherited or overridden fixity from the import onward; importing a module alone does not.
 
 ## 4. Binding and Scope
 

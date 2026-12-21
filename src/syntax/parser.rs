@@ -352,6 +352,7 @@ impl Parser {
                 let (body, end) = parser.parse_statements_braced()?;
                 Ok((concept, parameters, body, end))
             })?;
+            self.install_fixities(Self::symbol_fixities(std::slice::from_ref(&first)))?;
             return Ok(self.node(
                 span_between(&start.position, &end.position),
                 Declaration::Structure {
@@ -364,7 +365,7 @@ impl Parser {
         }
 
         let symbols = self.parse_remaining_symbols(first)?;
-        let intro = self.parse_introduction(symbols, true, false, false)?;
+        let intro = self.parse_introduction(symbols, true, false, true)?;
         Ok(self.node(
             span_between(&start.position, &intro.end.position),
             Declaration::Define {
@@ -2197,6 +2198,102 @@ mod tests {
              proof { fix infix +; then a + b; } \
              proof t { fix infix +; then a + b; }",
         );
+    }
+
+    #[test]
+    fn top_level_operator_fixities_apply_to_later_declarations() {
+        for prefix in ["", "axiom "] {
+            let source = format!(
+                "{prefix}define infixr 55 ^ : Set; \
+                 theorem t {{ then a ^ b ^ c; }} proof {{ then a ^ b; }} \
+                 proof t {{ then a ^ b; }}"
+            );
+            let parsed = file(&source);
+            let Declaration::Theorem { signature, .. } = &parsed.kind.declarations[1].kind else {
+                panic!("expected theorem");
+            };
+            let Statement::Then { proposition, .. } = &signature[0].kind else {
+                panic!("expected conclusion");
+            };
+            assert!(matches!(
+                &proposition.kind,
+                Expression::Infix {
+                    associativity: Associativity::Right,
+                    right,
+                    ..
+                } if matches!(right.kind, Expression::Infix { .. })
+            ));
+        }
+
+        let early = "theorem t { then a + b; } axiom define infixl + : Set;";
+        assert!(matches!(
+            parser(early).parse_file_complete().unwrap_err().kind,
+            ParseErrorKind::MissingFixity(ref op) if op == "+"
+        ));
+    }
+
+    #[test]
+    fn top_level_structure_operator_does_not_export_parameter_fixities() {
+        for prefix in ["", "axiom "] {
+            let source = format!(
+                "{prefix}define infixl 40 ~ : Group[infixl 70 ^] \
+                 {{ then a ~ b; then a ^ b; }} theorem t {{ then a ~ b; }}"
+            );
+            file(&source);
+            let leaking = format!("{source} theorem u {{ then a ^ b; }}");
+            assert!(matches!(
+                parser(&leaking).parse_file_complete().unwrap_err().kind,
+                ParseErrorKind::MissingFixity(ref op) if op == "^"
+            ));
+        }
+    }
+
+    #[test]
+    fn top_level_fixities_shadow_and_conflict_by_scope() {
+        let parsed = file(
+            "axiom define infixl + : Set; \
+             theorem t { fix infixr +; then a + b + c; } \
+             theorem u { then a + b + c; }",
+        );
+        let Declaration::Theorem {
+            signature: inner, ..
+        } = &parsed.kind.declarations[1].kind
+        else {
+            panic!("expected theorem");
+        };
+        let Declaration::Theorem {
+            signature: outer, ..
+        } = &parsed.kind.declarations[2].kind
+        else {
+            panic!("expected theorem");
+        };
+        assert!(matches!(
+            &inner[1].kind,
+            Statement::Then {
+                proposition: Node { kind: Expression::Infix {
+                    associativity: Associativity::Right, right, ..
+                }, .. }, ..
+            } if matches!(right.kind, Expression::Infix { .. })
+        ));
+        assert!(matches!(
+            &outer[0].kind,
+            Statement::Then {
+                proposition: Node { kind: Expression::Infix {
+                    associativity: Associativity::Left, left, ..
+                }, .. }, ..
+            } if matches!(left.kind, Expression::Infix { .. })
+        ));
+        for source in [
+            "axiom define infixl + : Set; define infixr + : Set;",
+            "axiom define infixl + : Set; define postfix + : Set;",
+            "import algebra.(+) as infixl 50 +; define infixl + : Set;",
+            "define infixl + : Set; import algebra.(+) as infixl 50 +;",
+        ] {
+            assert!(matches!(
+                parser(source).parse_file_complete().unwrap_err().kind,
+                ParseErrorKind::DuplicateFixity(ref op) if op == "+"
+            ));
+        }
     }
 
     #[test]
