@@ -51,7 +51,8 @@ integer ::= ASCII_DIGIT+
 path_ids ::= path_id ("," path_id)*
 path_id ::= identifier ("." identifier)*
 
-use ::= "use" (path_id ["as" identifier] | path_id "." "(" [fixity_annotation] operator ")") ";"
+use ::= "use" (path_id ["as" identifier]
+    | path_id "." "(" [fixity_annotation] operator ")" ["as" fixity_annotation introduced_operator]) ";"
 define ::= "define" introduced_symbol ":" identifier ["[" introduced_symbols "]"] "{" statement* "}"
     | "define" infixed_symbols ["with" expression] ["as" identifier] ["by" path_ids] ";"
 theorem ::= ("theorem" | "lemma" | "corollary") identifier
@@ -159,7 +160,7 @@ define G : Group[infixl 50 *] {
 }
 ```
 
-An introduced operator's fixity applies in its shared condition and `with` expression, and in its scoped body or the remainder of its enclosing scope for a flat introduction. Quantifier fixities are local to the quantifier body. Nested statement blocks may shadow fixities and do not export them. Neither attached nor standalone proofs inherit fixities from a theorem signature. An operator import with an explicit fixity declares that local fixity from the import onward; importing a module or an unannotated operator does not.
+An introduced operator's fixity applies in its shared condition and `with` expression, and in its scoped body or the remainder of its enclosing scope for a flat introduction. Quantifier fixities are local to the quantifier body. Nested statement blocks may shadow fixities and do not export them. Neither attached nor standalone proofs inherit fixities from a theorem signature. An operator import introduces its inherited or overridden fixity from the import onward; importing a module alone does not.
 
 ## 4. Binding and Scope
 
@@ -170,7 +171,8 @@ Bourbaki has lexical scope.
 * `use module.path;` makes the top module available for qualified access.
 * `use module.path.Name;` imports `Name` into the local scope.
 * `use module.path.Name as Alias;` imports `Name` under `Alias`.
-* `use module.path.(infixl 50 +);` imports an operator form with a local fixity.
+* `use module.path.(+);` imports an operator and its exported fixities.
+* `use module.path.(+) as infixl 50 +;` imports it with a local fixity override.
 * A theorem signature is a scope containing every signature premise and the goal.
 * Attached and standalone proofs start without the theorem signature's suppositions or fixities.
 * `suppose P { ... }` introduces $P$ only inside the block and adds $P => Q$ outside if $Q$ is proved.
@@ -543,14 +545,17 @@ use algebra.groups;
 use algebra.groups.Group;
 use algebra.groups.Group as AbstractGroup;
 use algebra.groups.(+);
-use algebra.groups.(infixl 50 *);
+use algebra.groups.(*) as infixl 50 *;
+use algebra.groups.(infix -) as infixl 50 ~;
 ```
 
 `use module.path;` makes the module accessible through its dotted name. `use module.path.Name;` imports `Name` into the local scope. `as` renames the final module or declaration.
 
 For an unaliased module import, existing ancestor modules are loaded and available for qualified access; missing ancestor source files do not prevent access to the imported module. Loaded ancestors participate in module dependency and cycle checks.
 
-If an import path or any of its module prefixes names both a module namespace and a declaration, it is ambiguous, including when the namespace has no source file of its own. Operator imports do not support `as`: an unannotated import brings all exported forms of that spelling into scope without declaring a fixity, while an annotated import selects one form and declares its local parsing fixity. An unannotated operator value is ambiguous if multiple forms are visible.
+If an import path or any of its module prefixes names both a module namespace and a declaration, it is ambiguous, including when the namespace has no source file of its own. An operator import without a source form selector imports all exported forms and their fixities. A selector such as `(prefix -)`, `(infix -)`, or `(postfix -)` imports only that form. For compatibility, `infixl`, `infixr`, and a precedence in the source selector are accepted but select only the form; they do not override the exported fixity.
+
+An `as` clause supplies a local fixity and may also rename the operator. If the source exports multiple forms, an override requires a source form selector. The override must preserve the selected form. Unannotated operator values remain ambiguous when multiple forms are visible.
 
 Module and declaration paths are resolved before elaboration. Lookup of fields on values, including proof paths such as `instance.law`, is deferred until the instance's type and structure or record members are known; the base name is still resolved immediately. Once a member is identified, elaboration must validate it and enforce any resulting dependency-cycle and corollary-order restrictions.
 

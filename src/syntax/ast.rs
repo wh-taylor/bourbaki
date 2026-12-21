@@ -62,6 +62,13 @@ pub enum Declaration {
 pub struct OperatorImport {
     pub operator: String,
     pub fixity: Option<Fixity>,
+    pub alias: Option<Node<OperatorAlias>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorAlias {
+    pub operator: String,
+    pub fixity: Fixity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

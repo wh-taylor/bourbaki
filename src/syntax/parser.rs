@@ -1,9 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::syntax::{
     ast::{
         Associativity, AstFile, Declaration, Expression, Fixity, IntroducedSymbol, Node, NodeId,
-        OperatorForm, OperatorImport, Quantifier, SourceSpan, Statement, TheoremKind,
+        OperatorAlias, OperatorForm, OperatorImport, Quantifier, SourceSpan, Statement,
+        TheoremKind,
     },
     token::{FileID, Token, TokenKind, TokenPosition},
 };
@@ -30,6 +31,7 @@ pub enum ParseErrorKind {
     DuplicateFixity(String),
     BuiltinOperatorRebinding(String),
     MissingFixity(String),
+    MissingImportFixity(String),
     InvalidOperatorUse(String),
     NestingLimitExceeded,
 }
@@ -42,9 +44,18 @@ pub struct Parser {
     next_node_id: u32,
     parse_depth: usize,
     expression_depths: HashMap<NodeId, usize>,
+    imported_fixities: Option<HashMap<u32, Vec<(String, Fixity)>>>,
+    scanning_headers: bool,
 }
 
 type OperatorFixity = (String, Fixity, SourceSpan);
+
+#[derive(Clone)]
+pub(crate) struct ModuleHeaders {
+    pub operators: Vec<Node<IntroducedSymbol>>,
+    pub imports: Vec<Node<Declaration>>,
+    pub declarations: HashSet<String>,
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 struct OperatorFixities {
@@ -95,7 +106,78 @@ impl Parser {
             next_node_id: 0,
             parse_depth: 0,
             expression_depths: HashMap::new(),
+            imported_fixities: None,
+            scanning_headers: false,
         }
+    }
+
+    pub(crate) fn with_imported_fixities(
+        mut self,
+        fixities: HashMap<u32, Vec<(String, Fixity)>>,
+    ) -> Self {
+        self.imported_fixities = Some(fixities);
+        self
+    }
+
+    pub(crate) fn scan_headers(mut self) -> Result<ModuleHeaders, ParseError> {
+        self.scanning_headers = true;
+        let mut headers = ModuleHeaders {
+            operators: Vec::new(),
+            imports: Vec::new(),
+            declarations: HashSet::new(),
+        };
+        let mut depth = 0usize;
+        let mut in_definition = false;
+        while !matches!(self.current().content, TokenKind::Eof) {
+            match self.current().content {
+                TokenKind::Use if depth == 0 => {
+                    in_definition = false;
+                    headers.imports.push(self.parse_use()?);
+                }
+                TokenKind::Define if depth == 0 => {
+                    in_definition = true;
+                    self.advance();
+                    let first = self.parse_introduced_symbol()?;
+                    for symbol in self.parse_remaining_symbols(first)? {
+                        match &symbol.kind {
+                            IntroducedSymbol::Identifier(name) => {
+                                headers.declarations.insert(name.clone());
+                            }
+                            IntroducedSymbol::Operator { .. } => headers.operators.push(symbol),
+                        }
+                    }
+                }
+                TokenKind::Theorem | TokenKind::Lemma | TokenKind::Corollary if depth == 0 => {
+                    in_definition = false;
+                    self.advance();
+                    headers.declarations.insert(self.expect_identifier()?.0);
+                }
+                TokenKind::Proof | TokenKind::Axiom if depth == 0 => {
+                    in_definition = false;
+                    self.advance();
+                }
+                TokenKind::As if depth == 0 && in_definition => {
+                    self.advance();
+                    headers.declarations.insert(self.expect_identifier()?.0);
+                }
+                TokenKind::Semi if depth == 0 => {
+                    in_definition = false;
+                    self.advance();
+                }
+                TokenKind::LBrace | TokenKind::LBracket | TokenKind::LParen => {
+                    depth += 1;
+                    self.advance();
+                }
+                TokenKind::RBrace | TokenKind::RBracket | TokenKind::RParen => {
+                    depth = depth.saturating_sub(1);
+                    self.advance();
+                }
+                _ => {
+                    self.advance();
+                }
+            }
+        }
+        Ok(headers)
     }
 
     pub fn parse_file_complete(&mut self) -> Result<Node<AstFile>, ParseError> {
@@ -138,7 +220,7 @@ impl Parser {
     fn parse_use(&mut self) -> Result<Node<Declaration>, ParseError> {
         let start = self.expect_kind(TokenKind::Use, "use")?;
         let mut path = vec![self.expect_identifier()?.0];
-        let mut operator = None;
+        let mut imported_operator = None;
         while matches!(self.current().content, TokenKind::Dot) {
             self.advance();
             if matches!(self.current().content, TokenKind::LParen) {
@@ -156,34 +238,83 @@ impl Parser {
                 }
                 self.advance();
                 let end = self.expect_kind(TokenKind::RParen, ")")?;
-                operator = Some(self.node(
-                    span_between(&opening.position, &end.position),
-                    OperatorImport {
-                        operator: name,
-                        fixity,
-                    },
-                ));
+                imported_operator =
+                    Some((name, fixity, span_between(&opening.position, &end.position)));
                 break;
             }
             path.push(self.expect_identifier()?.0);
         }
+        let operator_alias =
+            if imported_operator.is_some() && matches!(self.current().content, TokenKind::As) {
+                self.advance();
+                let start = self.current().position.clone();
+                if !self.starts_fixity() {
+                    return Err(self.unexpected("an operator fixity"));
+                }
+                let fixity = self.parse_fixity()?;
+                let name = self
+                    .current_operator()
+                    .ok_or_else(|| self.unexpected("an operator"))?;
+                if Self::builtin_fixity(&name).is_some() {
+                    return Err(self.operator_error(ParseErrorKind::BuiltinOperatorRebinding(name)));
+                }
+                let end = self.advance();
+                Some(self.node(
+                    span_between(&start, &end.position),
+                    OperatorAlias {
+                        operator: name,
+                        fixity,
+                    },
+                ))
+            } else {
+                None
+            };
+        let operator = imported_operator.map(|(name, fixity, span)| {
+            self.node(
+                span,
+                OperatorImport {
+                    operator: name,
+                    fixity,
+                    alias: operator_alias,
+                },
+            )
+        });
         let alias = if operator.is_none() {
             self.parse_label()?
         } else {
             None
         };
         let end = self.expect_kind(TokenKind::Semi, ";")?;
-        if let Some(Node {
-            kind:
-                OperatorImport {
-                    operator: name,
-                    fixity: Some(fixity),
-                },
-            span,
-            ..
-        }) = &operator
+        if !self.scanning_headers
+            && let Some(operator) = &operator
         {
-            self.install_fixities(vec![(name.clone(), *fixity, span.clone())])?;
+            let fixities = if let Some(imported) = &self.imported_fixities {
+                Some(
+                    imported
+                        .get(&start.position.index)
+                        .cloned()
+                        .ok_or_else(|| ParseError {
+                            position: token_position_from_span(&operator.span),
+                            kind: ParseErrorKind::MissingImportFixity(
+                                operator.kind.operator.clone(),
+                            ),
+                        })?,
+                )
+            } else {
+                operator
+                    .kind
+                    .alias
+                    .as_ref()
+                    .map(|alias| vec![(alias.kind.operator.clone(), alias.kind.fixity)])
+            };
+            if let Some(fixities) = fixities {
+                self.install_fixities(
+                    fixities
+                        .into_iter()
+                        .map(|(name, fixity)| (name, fixity, operator.span.clone()))
+                        .collect(),
+                )?;
+            }
         }
         Ok(self.node(
             span_between(&start.position, &end.position),
@@ -901,6 +1032,8 @@ impl Parser {
             next_node_id: self.next_node_id,
             parse_depth: self.parse_depth,
             expression_depths: std::mem::take(&mut self.expression_depths),
+            imported_fixities: None,
+            scanning_headers: false,
         };
         let result = parser.parse_expression_complete();
         self.expression_depths = parser.expression_depths;
@@ -1663,10 +1796,24 @@ mod tests {
     }
 
     #[test]
-    fn operator_imports_can_declare_local_fixity() {
-        file("use algebra.(infixl 50 +); theorem t {} proof { then a + b; }");
+    fn operator_imports_use_supplied_or_overridden_fixities() {
+        let source = "use algebra.(+); theorem t {} proof { then a + b; }";
+        parser(source)
+            .with_imported_fixities(HashMap::from([(
+                0,
+                vec![(
+                    "+".to_owned(),
+                    Fixity::Infix {
+                        precedence: 50,
+                        associativity: Associativity::Left,
+                    },
+                )],
+            )]))
+            .parse_file_complete()
+            .unwrap();
+        file("use algebra.(+) as infixl 50 +; theorem t {} proof { then a + b; }");
         file(
-            "use algebra.(prefix 70 -); use algebra.(infixl 50 -); \
+            "use algebra.(prefix -) as prefix 70 -; use algebra.(infix -) as infixl 50 -; \
               theorem t {} proof { then -a - b; }",
         );
         file("use algebra.(+); theorem t {} proof { then algebra.(+); }");
@@ -1677,6 +1824,16 @@ mod tests {
                 .kind,
             ParseErrorKind::MissingFixity(ref op) if op == "+"
         ));
+        for source in ["use algebra.(+);", "use algebra.(+) as infixl 50 +;"] {
+            assert!(matches!(
+                parser(source)
+                    .with_imported_fixities(HashMap::new())
+                    .parse_file_complete()
+                    .unwrap_err()
+                    .kind,
+                ParseErrorKind::MissingImportFixity(ref op) if op == "+"
+            ));
+        }
         assert!(
             parser("use algebra.(infixl 0 +);")
                 .parse_file_complete()

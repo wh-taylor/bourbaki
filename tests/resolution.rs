@@ -1,5 +1,5 @@
 use bourbaki::resolution::{Namespace, SourceModule, Target, resolve_project, resolve_sources};
-use bourbaki::syntax::ast::{Declaration, Expression, OperatorForm, Statement};
+use bourbaki::syntax::ast::{Associativity, Declaration, Expression, OperatorForm, Statement};
 use bourbaki::syntax::token::FileID;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -125,6 +125,14 @@ fn rejects_ambiguous_or_missing_imports() {
             assert_eq!(error(&sources, "main"), "B0003");
         }
     }
+    for parent in ["define b = 1;", "theorem b {}", "define x = 1 as b;"] {
+        let sources = [
+            source("a", 1, parent),
+            source("a.b", 2, ""),
+            source("main", 3, "use a.b.(+);"),
+        ];
+        assert_eq!(error(&sources, "main"), "B0003");
+    }
     let missing = [source("main", 1, "use absent.name;")];
     assert_eq!(error(&missing, "main"), "B0001");
     assert_eq!(error(&missing, "../main"), "B0001");
@@ -175,6 +183,250 @@ fn resolves_operator_imports_and_rejects_ambiguous_values() {
         "use algebra; theorem t { then algebra.(prefix -) = algebra.(infix -); }",
     );
     resolve_sources(&[library, qualified], &["main"]).unwrap();
+}
+
+#[test]
+fn operator_imports_inherit_exported_precedence_and_associativity() {
+    let sources = [
+        source(
+            "algebra",
+            1,
+            "axiom define infixl 30 + : Set; axiom define infixr 70 ^ : Set;",
+        ),
+        source(
+            "main",
+            2,
+            "use algebra.(+); use algebra.(^); theorem t { fix a, b, c, d; then a + b ^ c ^ d; }",
+        ),
+    ];
+    let project = resolve_sources(&sources, &["main"]).unwrap();
+    let main = project
+        .modules
+        .iter()
+        .find(|module| module.name == "main")
+        .unwrap();
+    let Declaration::Theorem { signature, .. } = &main.syntax.kind.declarations[2].kind else {
+        panic!("expected theorem");
+    };
+    let Statement::Then { proposition, .. } = &signature[1].kind else {
+        panic!("expected conclusion");
+    };
+    let Expression::Infix {
+        operator, right, ..
+    } = &proposition.kind
+    else {
+        panic!("expected addition");
+    };
+    assert_eq!(operator, "+");
+    let Expression::Infix {
+        operator,
+        associativity,
+        right,
+        ..
+    } = &right.kind
+    else {
+        panic!("expected exponentiation");
+    };
+    assert_eq!(operator, "^");
+    assert_eq!(*associativity, Associativity::Right);
+    assert!(matches!(&right.kind, Expression::Infix { operator, .. } if operator == "^"));
+}
+
+#[test]
+fn operator_imports_can_override_fixity_and_alias_symbol() {
+    let sources = [
+        source("algebra", 1, "axiom define infixl 80 + : Set;"),
+        source(
+            "main",
+            2,
+            "use algebra.(+) as infixr 20 ~; theorem t { fix a, b, c; then a ~ b ~ c; }",
+        ),
+    ];
+    let project = resolve_sources(&sources, &["main"]).unwrap();
+    let algebra = project
+        .modules
+        .iter()
+        .find(|module| module.name == "algebra")
+        .unwrap();
+    let original = algebra
+        .bindings
+        .values()
+        .find(|symbol| symbol.namespace == Namespace::Operator)
+        .unwrap();
+    let main = project
+        .modules
+        .iter()
+        .find(|module| module.name == "main")
+        .unwrap();
+    let Declaration::Use {
+        operator: Some(import),
+        ..
+    } = &main.syntax.kind.declarations[0].kind
+    else {
+        panic!("expected operator import");
+    };
+    let alias = import.kind.alias.as_ref().unwrap();
+    assert_eq!(&main.bindings[&alias.id], original);
+    let Declaration::Theorem { signature, .. } = &main.syntax.kind.declarations[1].kind else {
+        panic!("expected theorem");
+    };
+    let Statement::Then { proposition, .. } = &signature[1].kind else {
+        panic!("expected conclusion");
+    };
+    let Expression::Infix {
+        operator,
+        associativity,
+        right,
+        ..
+    } = &proposition.kind
+    else {
+        panic!("expected infix operator");
+    };
+    assert_eq!(operator, "~");
+    assert_eq!(*associativity, Associativity::Right);
+    assert!(matches!(&right.kind, Expression::Infix { operator, .. } if operator == "~"));
+    assert!(main.references.iter().any(|reference| {
+        reference.node == proposition.id && reference.target == Target::Symbol(original.clone())
+    }));
+
+    let unbound_original = source(
+        "main",
+        2,
+        "use algebra.(+) as infixr 20 ~; theorem t { then (+) = (+); }",
+    );
+    assert_eq!(
+        error(&[sources[0].clone(), unbound_original], "main"),
+        "B0018"
+    );
+}
+
+#[test]
+fn operator_override_changes_precedence_without_renaming() {
+    let sources = [
+        source(
+            "algebra",
+            1,
+            "axiom define infixl 80 + : Set; axiom define infixl 60 * : Set;",
+        ),
+        source(
+            "main",
+            2,
+            "use algebra.(+) as infixl 50 +; use algebra.(*); \
+             theorem t { fix a, b, c; then a + b * c; }",
+        ),
+    ];
+    let project = resolve_sources(&sources, &["main"]).unwrap();
+    let main = project
+        .modules
+        .iter()
+        .find(|module| module.name == "main")
+        .unwrap();
+    let Declaration::Theorem { signature, .. } = &main.syntax.kind.declarations[2].kind else {
+        panic!("expected theorem");
+    };
+    let Statement::Then { proposition, .. } = &signature[1].kind else {
+        panic!("expected conclusion");
+    };
+    assert!(matches!(
+        &proposition.kind,
+        Expression::Infix { operator, right, .. }
+            if operator == "+" && matches!(&right.kind, Expression::Infix { operator, .. } if operator == "*")
+    ));
+}
+
+#[test]
+fn unannotated_import_inherits_prefix_and_postfix_forms() {
+    let sources = [
+        source(
+            "algebra",
+            1,
+            "axiom define prefix 70 ! : Set; axiom define postfix 80 ! : Set;",
+        ),
+        source("main", 2, "use algebra.(!); theorem t { fix a; then !a!; }"),
+    ];
+    let project = resolve_sources(&sources, &["main"]).unwrap();
+    let main = project
+        .modules
+        .iter()
+        .find(|module| module.name == "main")
+        .unwrap();
+    let Declaration::Theorem { signature, .. } = &main.syntax.kind.declarations[1].kind else {
+        panic!("expected theorem");
+    };
+    let Statement::Then { proposition, .. } = &signature[1].kind else {
+        panic!("expected conclusion");
+    };
+    assert!(matches!(
+        &proposition.kind,
+        Expression::Prefix { operand, .. } if matches!(operand.kind, Expression::Postfix { .. })
+    ));
+}
+
+#[test]
+fn operator_import_selectors_and_overrides_are_checked() {
+    let library = source(
+        "algebra",
+        1,
+        "axiom define prefix 70 - : Set; axiom define infixr 30 - : Set;",
+    );
+    let selected = source(
+        "main",
+        2,
+        "use algebra.(infixl 199 -); theorem t { fix a, b, c; then a - b - c; }",
+    );
+    let project = resolve_sources(&[library.clone(), selected], &["main"]).unwrap();
+    let main = project
+        .modules
+        .iter()
+        .find(|module| module.name == "main")
+        .unwrap();
+    let Declaration::Theorem { signature, .. } = &main.syntax.kind.declarations[1].kind else {
+        panic!("expected theorem");
+    };
+    let Statement::Then { proposition, .. } = &signature[1].kind else {
+        panic!("expected conclusion");
+    };
+    assert!(matches!(
+        &proposition.kind,
+        Expression::Infix { associativity: Associativity::Right, right, .. }
+            if matches!(right.kind, Expression::Infix { .. })
+    ));
+
+    let ambiguous = source("main", 2, "use algebra.(-) as infixl 50 ~;");
+    assert_eq!(error(&[library.clone(), ambiguous], "main"), "B0018");
+    let wrong_form = source("main", 2, "use algebra.(prefix -) as infixl 50 ~;");
+    assert_eq!(error(&[library.clone(), wrong_form], "main"), "B0018");
+    let valid = source(
+        "main",
+        2,
+        "use algebra.(infix -) as infixl 50 ~; theorem t { fix a, b; then a ~ b; }",
+    );
+    resolve_sources(&[library, valid], &["main"]).unwrap();
+}
+
+#[test]
+fn imported_fixities_are_local_to_later_source_and_module_cycles_are_rejected() {
+    let library = source("algebra", 1, "axiom define infixl 50 + : Set;");
+    let early = source(
+        "main",
+        2,
+        "theorem t { fix a, b; then a + b; } use algebra.(+);",
+    );
+    let diagnostics = resolve_sources(&[library.clone(), early], &["main"]).unwrap_err();
+    assert_eq!(diagnostics[0].code, "PARSE");
+    assert!(diagnostics[0].message.contains("MissingFixity"));
+    let only_module = source(
+        "main",
+        2,
+        "use algebra; theorem t { fix a, b; then a + b; }",
+    );
+    assert_eq!(error(&[library, only_module], "main"), "PARSE");
+
+    let cycle = [
+        source("a", 1, "use b.(+); axiom define infixl * : Set;"),
+        source("b", 2, "use a.(*); axiom define infixl + : Set;"),
+    ];
+    assert_eq!(error(&cycle, "a"), "B0023");
 }
 
 #[test]
@@ -604,10 +856,15 @@ fn loads_module_files_from_an_explicit_root() {
     fs::create_dir(&root).unwrap();
     fs::create_dir(root.join("math")).unwrap();
     fs::write(root.join("math.brk"), "define one = 1;").unwrap();
-    fs::write(root.join("math/algebra.brk"), "define zero = 0;").unwrap();
+    fs::write(
+        root.join("math/algebra.brk"),
+        "define zero = 0; axiom define infixr 55 ^ : Set;",
+    )
+    .unwrap();
     fs::write(
         root.join("main.brk"),
-        "use math.algebra; theorem t { then math.algebra.zero = math.one; }",
+        "use math.algebra; use math.algebra.(^); \
+         theorem t { fix a, b, c; then a ^ b ^ c = math.one; }",
     )
     .unwrap();
     let result = resolve_project(&root, &["main"]);

@@ -4,11 +4,11 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use crate::syntax::ast::{
-    Declaration, Fixity, IntroducedSymbol, Node, NodeId, OperatorForm, SourceSpan,
+    Declaration, Fixity, IntroducedSymbol, Node, NodeId, OperatorForm, OperatorImport, SourceSpan,
 };
 use crate::syntax::lexer::Lexer;
 use crate::syntax::parser::Parser;
-use crate::syntax::token::{FileID, TokenKind, TokenPosition};
+use crate::syntax::token::{FileID, Token, TokenKind, TokenPosition};
 
 use super::names;
 use super::{Namespace, ResolutionError, ResolvedProject, SourceModule, SymbolId};
@@ -37,6 +37,15 @@ trait Provider {
 
 struct MemoryProvider {
     sources: HashMap<String, SourceModule>,
+}
+
+#[derive(Clone)]
+struct SourceData {
+    source: SourceModule,
+    tokens: Vec<Token>,
+    imports: Vec<Node<Declaration>>,
+    fixities: HashMap<(String, OperatorForm), Fixity>,
+    declarations: HashSet<String>,
 }
 
 impl Provider for MemoryProvider {
@@ -133,6 +142,7 @@ fn resolve(
         )]);
     }
     let mut loaded = HashMap::new();
+    let mut sources = HashMap::new();
     let mut absent = HashSet::new();
     let mut active = HashSet::new();
     let mut queue = VecDeque::new();
@@ -143,7 +153,7 @@ fn resolve(
                 format!("invalid module name `{entry}`"),
             )]);
         }
-        if !load(provider, entry, &mut loaded, &mut absent)? {
+        if !load(provider, entry, &mut loaded, &mut sources, &mut absent)? {
             return Err(vec![error_without_span(
                 "B0001",
                 format!("module `{entry}` not found"),
@@ -166,7 +176,7 @@ fn resolve(
                 continue;
             };
             let full = path.join(".");
-            let module_exists = load(provider, &full, &mut loaded, &mut absent)?;
+            let module_exists = load(provider, &full, &mut loaded, &mut sources, &mut absent)?;
             if operator.is_some() && !module_exists {
                 return Err(vec![error_at(
                     "B0001",
@@ -181,7 +191,7 @@ fn resolve(
                 .map(|length| path[..length].join("."));
             let mut symbols = Vec::new();
             if let Some(parent) = &parent {
-                if load(provider, parent, &mut loaded, &mut absent)? {
+                if load(provider, parent, &mut loaded, &mut sources, &mut absent)? {
                     let final_name = path.last().expect("use paths are nonempty");
                     for namespace in [Namespace::Term, Namespace::Proof, Namespace::Label] {
                         let key = (namespace, final_name.clone(), None);
@@ -218,7 +228,11 @@ fn resolve(
                         Some(candidate),
                     );
                     if let Some(symbol) = loaded[&full].exports.get(&key) {
-                        symbols.push((operator.kind.operator.clone(), symbol.clone()));
+                        let name = operator.kind.alias.as_ref().map_or_else(
+                            || operator.kind.operator.clone(),
+                            |alias| alias.kind.operator.clone(),
+                        );
+                        symbols.push((name, symbol.clone()));
                     }
                 }
                 if symbols.is_empty() {
@@ -257,7 +271,7 @@ fn resolve(
             let mut prefix = String::new();
             for component in target_module.split('.') {
                 if !prefix.is_empty() {
-                    if load(provider, &prefix, &mut loaded, &mut absent)?
+                    if load(provider, &prefix, &mut loaded, &mut sources, &mut absent)?
                         && [Namespace::Term, Namespace::Proof, Namespace::Label]
                             .iter()
                             .any(|namespace| {
@@ -287,7 +301,7 @@ fn resolve(
                         prefix.push('.');
                     }
                     prefix.push_str(component);
-                    if load(provider, &prefix, &mut loaded, &mut absent)?
+                    if load(provider, &prefix, &mut loaded, &mut sources, &mut absent)?
                         && active.insert(prefix.clone())
                     {
                         queue.push_back(prefix.clone());
@@ -316,37 +330,67 @@ fn load(
     provider: &mut impl Provider,
     name: &str,
     loaded: &mut HashMap<String, ModuleData>,
+    sources: &mut HashMap<String, SourceData>,
     absent: &mut HashSet<String>,
 ) -> Result<bool, Vec<ResolutionError>> {
     if loaded.contains_key(name) {
         return Ok(true);
     }
-    if absent.contains(name) {
+    if !load_source(provider, name, sources, absent)? {
         return Ok(false);
     }
-    let source = match provider.load(name).map_err(|error| vec![error])? {
-        Some(source) => source,
-        None => {
-            absent.insert(name.to_owned());
-            return Ok(false);
+    let data = sources[name].clone();
+    let mut imported_fixities = HashMap::new();
+    for declaration in &data.imports {
+        let Declaration::Use {
+            path,
+            operator: Some(operator),
+            ..
+        } = &declaration.kind
+        else {
+            continue;
+        };
+        let target = path.join(".");
+        if !load_source(provider, &target, sources, absent)? {
+            return Err(vec![error_at(
+                "B0001",
+                format!("module `{target}` not found"),
+                &declaration.span,
+            )]);
         }
-    };
-    let tokens = Lexer::lex(&source.source, source.file_id).map_err(|error| {
-        vec![ResolutionError {
-            code: "LEX",
-            message: format!("{:?}", error.kind),
-            span: Some(position_span(&error.position)),
-        }]
-    })?;
-    let syntax = Parser::new(tokens).parse_file_complete().map_err(|error| {
-        vec![ResolutionError {
-            code: "PARSE",
-            message: format!("{:?}", error.kind),
-            span: Some(position_span(&error.position)),
-        }]
-    })?;
+        let mut prefix = String::new();
+        for component in path {
+            if !prefix.is_empty() {
+                if load_source(provider, &prefix, sources, absent)?
+                    && sources[&prefix].declarations.contains(component)
+                {
+                    return Err(vec![error_at(
+                        "B0003",
+                        format!(
+                            "import `{prefix}.{component}` names both a module and a declaration"
+                        ),
+                        &declaration.span,
+                    )]);
+                }
+                prefix.push('.');
+            }
+            prefix.push_str(component);
+        }
+        let fixities = imported_operator_fixities(&sources[&target].fixities, operator, &target)?;
+        imported_fixities.insert(declaration.span.start_char, fixities);
+    }
+    let syntax = Parser::new(data.tokens)
+        .with_imported_fixities(imported_fixities)
+        .parse_file_complete()
+        .map_err(|error| {
+            vec![ResolutionError {
+                code: "PARSE",
+                message: format!("{:?}", error.kind),
+                span: Some(position_span(&error.position)),
+            }]
+        })?;
     let mut module = ModuleData {
-        source,
+        source: data.source,
         syntax,
         exports: HashMap::new(),
         order: HashMap::new(),
@@ -398,6 +442,118 @@ fn load(
     }
     loaded.insert(name.to_owned(), module);
     Ok(true)
+}
+
+fn load_source(
+    provider: &mut impl Provider,
+    name: &str,
+    sources: &mut HashMap<String, SourceData>,
+    absent: &mut HashSet<String>,
+) -> Result<bool, Vec<ResolutionError>> {
+    if sources.contains_key(name) {
+        return Ok(true);
+    }
+    if absent.contains(name) {
+        return Ok(false);
+    }
+    let source = match provider.load(name).map_err(|error| vec![error])? {
+        Some(source) => source,
+        None => {
+            absent.insert(name.to_owned());
+            return Ok(false);
+        }
+    };
+    let tokens = Lexer::lex(&source.source, source.file_id).map_err(|error| {
+        vec![ResolutionError {
+            code: "LEX",
+            message: format!("{:?}", error.kind),
+            span: Some(position_span(&error.position)),
+        }]
+    })?;
+    let headers = Parser::new(tokens.clone())
+        .scan_headers()
+        .map_err(|error| {
+            vec![ResolutionError {
+                code: "PARSE",
+                message: format!("{:?}", error.kind),
+                span: Some(position_span(&error.position)),
+            }]
+        })?;
+    let mut exports = HashMap::new();
+    let mut fixities = HashMap::new();
+    for operator in &headers.operators {
+        export_symbol(&mut exports, name, operator)?;
+        if let IntroducedSymbol::Operator { operator, fixity } = &operator.kind {
+            fixities.insert((operator.clone(), form_of_fixity(*fixity)), *fixity);
+        }
+    }
+    sources.insert(
+        name.to_owned(),
+        SourceData {
+            source,
+            tokens,
+            imports: headers.imports,
+            fixities,
+            declarations: headers.declarations,
+        },
+    );
+    Ok(true)
+}
+
+fn imported_operator_fixities(
+    exports: &HashMap<(String, OperatorForm), Fixity>,
+    import: &Node<OperatorImport>,
+    module: &str,
+) -> Result<Vec<(String, Fixity)>, Vec<ResolutionError>> {
+    let form = import.kind.fixity.map(form_of_fixity);
+    let fixities: Vec<Fixity> = [
+        OperatorForm::Prefix,
+        OperatorForm::Infix,
+        OperatorForm::Postfix,
+    ]
+    .into_iter()
+    .filter(|candidate| form.is_none_or(|form| form == *candidate))
+    .filter_map(|candidate| {
+        exports
+            .get(&(import.kind.operator.clone(), candidate))
+            .copied()
+    })
+    .collect();
+    if fixities.is_empty() {
+        return Err(vec![error_at(
+            "B0018",
+            format!(
+                "operator `{}` is not exported by `{module}`",
+                import.kind.operator
+            ),
+            &import.span,
+        )]);
+    }
+    if let Some(alias) = &import.kind.alias {
+        if fixities.len() != 1 {
+            return Err(vec![error_at(
+                "B0018",
+                format!(
+                    "operator `{}` has multiple forms; select one before overriding it",
+                    import.kind.operator
+                ),
+                &import.span,
+            )]);
+        }
+        if form_of_fixity(fixities[0]) != form_of_fixity(alias.kind.fixity) {
+            return Err(vec![error_at(
+                "B0018",
+                "operator override cannot change its form".to_owned(),
+                &alias.span,
+            )]);
+        }
+        Ok(vec![(alias.kind.operator.clone(), alias.kind.fixity)])
+    } else {
+        Ok(fixities
+            .into_iter()
+            .map(|fixity| (import.kind.operator.clone(), fixity))
+            .collect())
+    }
 }
 
 fn export_symbol(

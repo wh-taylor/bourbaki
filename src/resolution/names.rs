@@ -142,6 +142,12 @@ impl Resolver<'_> {
                     Import::Symbols(symbols) => {
                         for (name, symbol) in symbols {
                             self.insert(name, symbol.clone(), &inner.span)?;
+                            if let Some(alias) = operator
+                                .as_ref()
+                                .and_then(|operator| operator.kind.alias.as_ref())
+                            {
+                                self.bindings.insert(alias.id, symbol.clone());
+                            }
                             self.record(
                                 operator.as_ref().map_or(inner.id, |operator| operator.id),
                                 Target::Symbol(symbol.clone()),
